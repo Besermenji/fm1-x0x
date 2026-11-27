@@ -33,7 +33,10 @@ typedef struct {
     uint8_t mix_ch;                      /* MIX MIDI CH: 0 = its default (1), 1-16, 17 = OFF */
     uint8_t pc_ch;                       /* PC IN CH: 0 = OFF, 1-16 (the Program Changes followed through
                                           * the PC MAP) */
+    uint8_t rsv[37];                     /* reserved, 0. A new setting takes the first of these, and its 0 means
+                                          * its default: a saved project loads only if sizeof(settings_t) stays */
 } settings_t;
+typedef char settings_size[(sizeof(settings_t) == 64) ? 1 : -1];
 
 /* the song and the motion lanes: one blob, split across OBJ_SONG and OBJ_MOTION */
 typedef struct {
