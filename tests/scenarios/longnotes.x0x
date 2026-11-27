@@ -2,7 +2,6 @@
 # between); its last step again: one step. KNOB 2 (a step a turn) walks NOTE, LEN 2, LEN 3 ... and SLIDE into the
 # next note.
 wait 300
-turn ALGO 1
 tap SEQ
 key w2 down
 tapkey w5

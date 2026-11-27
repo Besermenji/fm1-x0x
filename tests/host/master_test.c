@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The master compressor: bypass is exact, the static curve, attack / release times,
- * makeup, parallel mix, and the kick-keyed PUMP. */
+ * makeup and parallel mix. */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -53,12 +53,12 @@ int main(void)
 {
     int i;
     float ref[N];
-    /* 1. bypass: ratio 1:1, PUMP 0, filter off, limiter off: the samples, exactly */
+    /* 1. bypass: ratio 1:1, filter off, limiter off: the samples, exactly */
     setup(95, 0, 60, 60);
     sine(buf, N, -3.0f, 0);
     memcpy(ref, buf, sizeof ref);
     run(buf, N);
-    CHECK(!memcmp(ref, buf, sizeof ref), "bypass at 1:1 with PUMP 0 is sample-exact");
+    CHECK(!memcmp(ref, buf, sizeof ref), "bypass at 1:1 is sample-exact");
 
     /* 2. static curve: -6 dBFS sine, threshold -24 dB, 4:1 -> peak at -24 + 18/4 = -19.5 dB */
     {
@@ -120,28 +120,7 @@ int main(void)
         CHECK(half > -12.0f && half < -6.5f, "parallel mix 50%%: %.2f dB, between wet -19.5 and dry -6", half);
     }
 
-    /* 5. PUMP: a kick ducks the mix by its depth, easing in over ~12 ms, then swells back */
-    {
-        float before, dip, later;
-        setup(127, 0, 60, 60);                                           /* ratio 1:1: PUMP alone */
-        master_set(&M, MST_PUMP, 64);                                    /* ~12 dB */
-        sine(buf, N, -6.0f, 0);
-        run(buf, 4410);
-        before = peak_db(buf + 2205, 2205);
-        sine(buf, 441, -6.0f, 4410);
-        run(buf, 441);
-        master_key(&M, 1.0f);
-        sine(buf, N, -6.0f, 4851);
-        run(buf, N);
-        dip = peak_db(buf + 1940, 110);                                  /* 44 - 46.5 ms after the kick */
-        later = peak_db(buf + 40000, 1000);                              /* ~0.9 s later */
-        CHECK(before - peak_db(buf + 132, 44) < 5.0f,
-              "... it eases in: %.1f dB down 3-4 ms after the kick (a 3 ms rise, 8 dB, was a click)",
-              before - peak_db(buf + 132, 44));
-        CHECK(before - dip > 9.0f && before - dip < 14.0f, "a 909 kick ducks %.1f dB (depth 12) by 45 ms", before - dip);
-        CHECK(before - later < 0.5f, "... and the mix has swelled back after the release (%.2f dB down)", before - later);
-    }
-    /* 6. the limiter: a burst 6 dB over its ceiling comes out under it, and the gain eases in over
+    /* 5. the limiter: a burst 6 dB over its ceiling comes out under it, and the gain eases in over
      *    the look-ahead (it used to halve the distance each sample: a ~1 dB step, a click) */
     {
         float step = 0.0f, prev = 1.0f, pk = 0.0f;

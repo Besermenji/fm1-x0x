@@ -1,36 +1,19 @@
 # A tour of every screen, for looking at (screenshots in build/scenarios/tour/).
 wait 300
-# a little content
-tapkey b0
-tapkey w0
-tapkey w4
-tapkey w8
-tapkey w12
-tapkey b7
-tapkey w2
-tapkey w6
-tapkey w10
-tapkey w14
-tapkey b1
-tapkey w4
-tapkey w12
-press ENV
-tapkey w0
-release ENV
-turn ALGO 1
+# a little content: a TB-3PO line on each 303
 tap ARP
 tap OCT+
 turn ALGO 1
 tap ARP
 tap OCT+
-turn ALGO -2
+turn ALGO -1
+tap EDIT
 tap PLAY
 wait 600
-shot t01_909.png
+shot t01_303.png
 turn K1 6
-shot t02_909_readout.png
+shot t02_303_readout.png
 wait 1000
-turn ALGO 1
 # two ties by hand (TB-3PO writes none): on SEQ, hold a step, KNOB 2 to TIE; the manual's picture shows them
 tap SEQ
 key w5 down
@@ -64,9 +47,6 @@ tap LFO
 turn SELECT 9
 turn K2 4
 shot t13_mix_comp.png
-turn K3 40
-wait 1200
-shot t14_mix_pump.png
 tap SEL
 shot t15_list.png
 turn SELECT 3
@@ -75,7 +55,7 @@ shot t16_list_edit.png
 tap HOME
 tap GLO
 shot t17_global.png
-turn SELECT 15
+turn SELECT 14
 shot t18_global_reset.png
 tap SEL
 shot t19_ask.png

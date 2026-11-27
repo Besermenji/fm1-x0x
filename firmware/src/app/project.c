@@ -46,10 +46,9 @@ void project_defaults(void)
     proj.set.clk_out = 1;
     proj.set.notes_out = 0;
     proj.set.bpm_x10 = 1250;
-    proj.set.accent_q7 = 88;
     engine_sound_defaults(&proj.sound);
     arrange_defaults();
-    /* the 303 lines start empty, like the drums: OCT+ on TB-3PO (or keyboard mode) writes one */
+    /* the 303 lines start empty: OCT+ on TB-3PO (or keyboard mode) writes one */
     for (i = 0; i < NPAT; i++)
         pattern_init(&proj.pat[i], 0x3B0u + (uint32_t)i * 977u, 0x5A1u + (uint32_t)i * 613u);
 }
@@ -331,7 +330,7 @@ int project_load(void)
 
 void project_apply_io(void)
 {
-    static const uint8_t DEF[NPARTS] = {9, 1, 2};    /* 909 10, 303s 2 / 3 */
+    static const uint8_t DEF[NPARTS] = {1, 2};       /* 303s 2 / 3 */
     int p;
     seq.send_clock = proj.set.clk_out;
     seq.send_notes = proj.set.notes_out;
@@ -363,7 +362,6 @@ int project_save(void)
     for (p = 0; p < NPARTS; p++)
         proj.set.midi_ch[p] = (uint8_t)(seq.ch[p] == SEQ_CH_OFF ? 17 : seq.ch[p] + 1);
     proj.set.bpm_x10 = (uint16_t)(seq.bpm * 10.0f + 0.5f);
-    proj.set.accent_q7 = seq.accent_q7;
     proj.set.clk_out = seq.send_clock;
     proj.set.notes_out = seq.send_notes;
     if (save_obj(OBJ_SET, &proj.set, sizeof proj.set))

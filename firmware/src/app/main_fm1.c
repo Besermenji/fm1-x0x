@@ -27,11 +27,11 @@ struct x0x_dbg {
 static uint8_t safe_mode;
 #if X0X_DEBUG
 /* development: the slowest block since boot, taken apart (read over USB: tools/fm1_debug.py) */
-extern volatile uint32_t eng_dbg_nsub;
+extern volatile uint32_t eng_dbg_wait, eng_dbg_nsub;
 extern uint8_t plat_vdc14_level, plat_sysvdd_level;   /* plat_fm1.c: PERF's supplies */
 static volatile uint32_t dbg_tmr;                   /* 24 MHz ticks of TIMER5 nested in the render */
 struct x0x_worst_s {
-    uint32_t magic, us, tmr, nsub, half_no, over90, over100, blocks, late_in;
+    uint32_t magic, us, wait, tmr, nsub, half_no, over90, over100, blocks, late_in;
 } x0x_worst;
 #endif                           /* two failed boots: no audio, USB on (safe_main) */
 
@@ -62,11 +62,12 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
         x0x_worst.over100++;
     if (us > x0x_worst.us) {
         x0x_worst.us = us;
+        x0x_worst.wait = eng_dbg_wait;
         x0x_worst.tmr = dbg_tmr;
         x0x_worst.nsub = eng_dbg_nsub;
         x0x_worst.half_no = x0x_dbg.halves;
     }
-    eng_dbg_nsub = 0;
+    eng_dbg_wait = eng_dbg_nsub = 0;
     dbg_tmr = 0;
 #endif
     x0x_dbg.cpu_q8 = (x0x_dbg.cpu_q8 * 15u + (us * 256u) / budget) / 16u;
@@ -402,7 +403,7 @@ static void fm1_main(void)
     lcd_init();
     palette_set(1);
     draw_text_box(0, 96, 240, &FONT_M, "X0X", C_HI, 1);
-    draw_text_box(0, 134, 240, &FONT_S, "909 303 303", C_GRAY, 1);
+    draw_text_box(0, 134, 240, &FONT_S, "303 303", C_GRAY, 1);
     if (x0x_dbg.magic != DBG_MAGIC) {
         memset(&x0x_dbg, 0, sizeof x0x_dbg);
         x0x_dbg.magic = DBG_MAGIC;
@@ -435,7 +436,6 @@ static void fm1_main(void)
         project_defaults();                         /* nothing saved yet (or another format) */
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
-    seq.accent_q7 = proj.set.accent_q7;
     project_apply_io();                             /* clock and notes out, the MIDI channels, the output */
     if (plat_cpu2_barred() && !proj.set.one_core) { /* it crashed (or was given up) with two cores: one from now on */
         proj.set.one_core = 1;

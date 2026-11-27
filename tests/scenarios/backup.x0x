@@ -3,8 +3,7 @@
 # device does once SEL answers RESTORE FROM USB?: everything as it was, at once and after a reboot. Refused while
 # playing (STOP FIRST), when the file is damaged and when it is Polly's: nothing changes.
 wait 300
-# the project: a kick on 1, 5, 9 and 13 at 120 BPM, not saved yet: the backup saves it first
-tapkey b0
+# the project: notes on 1, 5, 9 and 13 at 120 BPM, not saved yet: the backup saves it first
 tapkey w0
 tapkey w4
 tapkey w8
@@ -25,8 +24,8 @@ tapkey w2
 tap SAVE
 reboot
 expect tempo 125
-expect hit0.0.4 0
-expect hit0.0.2 1
+expect gate0.4 0
+expect gate0.2 1
 # ---- refused while playing: nothing changes
 tap PLAY
 wait 300
@@ -47,18 +46,18 @@ backup_damage polly.x0b head
 restore polly.x0b
 expect restore_rc 3
 expect tempo 125
-expect hit0.0.4 0
+expect gate0.4 0
 # ---- put back: as backed up, at once (reloaded) and after a reboot
 restore proj.x0b
 expect restore_rc 0
 expect tempo 120
-expect hit0.0.4 1
-expect hit0.0.2 0
-expect hit0.0.12 1
+expect gate0.4 1
+expect gate0.2 0
+expect gate0.12 1
 expect dirty 0
 wait 100
 shot restored.png
 reboot
 expect tempo 120
-expect hit0.0.4 1
-expect hit0.0.2 0
+expect gate0.4 1
+expect gate0.2 0

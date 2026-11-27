@@ -1,10 +1,10 @@
-# MIDI CC in (fm1-x0x#15): a CC on a part's channel (909 10, 303 A 2, 303 B 3) or on MIX
+# MIDI CC in (fm1-x0x#15): a CC on a part's channel (303 A 2, 303 B 3) or on MIX
 # MIDI CH (1) sets its pot as the knob would. CC OUT starts OFF: nothing goes out.
 wait 300
 expect ccoutset 0
 # CC 123 (all notes off) on 303 A's channel ends the note MIDI holds there (its sends off, so no tail is left)
-param 3 1 1 0
-param 3 1 2 0
+param 2 0 1 0
+param 2 0 2 0
 midi 91 30 64
 wait 300
 peakreset
@@ -18,69 +18,58 @@ expect peak_db_max -60
 # 303 A: CC 16 Cutoff, 74 its alias; a switch (Wave, CC 21) turns over at 64
 midi B1 10 40
 wait 30
-expect sound1.0.0 64
+expect sound0.0.0 64
 midi B1 4A 7F
 wait 30
-expect sound1.0.0 127
+expect sound0.0.0 127
 midi B2 15 3F
 wait 30
-expect sound1.1.5 0
+expect sound0.1.5 0
 midi B2 15 40
 wait 30
-expect sound1.1.5 1
+expect sound0.1.5 1
 # 303 B: Tune is CC 24 (index 6), DrvType CC 26 (0..2)
 midi B2 18 00
 midi B2 1A 7F
 wait 30
-expect sound1.1.6 0
-expect sound1.1.9 2
-# the 909's voices by name: BD Level (CC 102), CH Decay (77: its Decay is pot 0), RS has no Decay (75)
-midi B9 66 20
-midi B9 4D 10
+expect sound0.1.6 0
+expect sound0.1.9 2
+# a part's mixer on its own channel: 303 A's level (7), pan (10), reverb (91), delay (93)
+midi B1 07 50
+midi B1 0A 00
+midi B1 5B 7F
+midi B1 5D 40
 wait 30
-expect sound0.0.3 32
-expect sound0.7.0 16
-expect sound0.5.0 103
-midi B9 4B 05
+expect sound2.0.0 80
+expect sound2.0.3 0
+expect sound2.0.1 127
+expect sound2.0.2 64
+# MIX MIDI CH (1): the parts' levels 102-103, the master's FILTER (19, 74) and RESO (71), TAPE (25)
+midi B0 67 30
 wait 30
-expect sound0.5.0 103
-expect sound0.5.1 62
-# a part's mixer on its own channel: 909 level (7), pan (10), reverb (91), delay (93)
-midi B9 07 50
-midi B9 0A 00
-midi B9 5B 7F
-midi B9 5D 40
-wait 30
-expect sound3.0.0 80
-expect sound3.0.3 0
-expect sound3.0.1 127
-expect sound3.0.2 64
-# MIX MIDI CH (1): the parts' levels 102-104, the master's FILTER (19, 74) and RESO (71), TAPE (25)
-midi B0 68 30
-wait 30
-expect sound3.2.0 48
+expect sound2.1.0 48
 midi B0 13 20
 wait 30
-expect sound4.0.12 32
+expect sound3.0.11 32
 midi B0 4A 60
 midi B0 47 7F
 midi B0 19 7F
 wait 30
-expect sound4.0.12 96
-expect sound4.0.9 127
-expect sound2.1.0 127
-expect sound2.0.13 1
+expect sound3.0.11 96
+expect sound3.0.8 127
+expect sound1.1.0 127
+expect sound1.0.13 1
 # the master's COMP (17), the delay's TIME (22: 0..12)
 midi B0 11 7F
 midi B0 16 7F
 wait 30
-expect sound4.0.11 127
-expect sound2.0.8 12
+expect sound3.0.10 127
+expect sound1.0.8 12
 # a CC on a channel nobody has does nothing; a part's CC on another part's channel neither
 midi B4 10 00
 midi B9 10 00
 wait 30
-expect sound1.0.0 127
+expect sound0.0.0 127
 # nothing went out: CC OUT is OFF
 expect ccouts 0
 # undo takes a sweep as one step: a run of CCs, then one undo puts the cutoff back where it began
@@ -91,11 +80,11 @@ midi B1 10 20
 wait 20
 midi B1 10 30
 wait 600
-expect sound1.0.0 48
+expect sound0.0.0 48
 press HOME
 tap REC
 release HOME
-expect sound1.0.0 127
+expect sound0.0.0 127
 # recording, playing: a CC writes its lane, as a knob does
 expect lanes 0
 tap REC
@@ -111,11 +100,11 @@ expect lanes 1
 tap PLAY
 tap REC
 wait 200
-# a screen reader says nothing for CCs, even for a knob on the page showing (the 909 BD's TUNE lights)
+# a screen reader says nothing for CCs, even for a knob on the page showing (303 A's CUTOFF lights)
 listen
 wait 600
-said 909
-midi B9 14 30
+said 303A
+midi B1 10 30
 wait 50
 expect sound0.0.0 48
 midi B1 10 20
@@ -124,4 +113,4 @@ said_none
 # a knob turned by hand after them is said
 turn K1 1
 wait 600
-said TUNE 49
+said CUTOFF 33

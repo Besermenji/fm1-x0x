@@ -1,0 +1,36 @@
+# The bar's own lanes: an FX knob's moves follow the bar (not a part), are saved, load again, and a pasted
+# pattern takes them with it.
+wait 300
+tapkey w0
+# the delay's FEEDBACK (FX param 9) at 20 on the even steps, 100 on the odd ones
+lanefill 1 0 9 20 100
+expect lanes 1
+tap PLAY
+wait 600
+expect motion1.0.9 >19
+tap PLAY
+wait 100
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect lanes 1
+expect laneval1.0.9.0 20
+expect laneval1.0.9.1 100
+tap PLAY
+wait 600
+expect motion1.0.9 >19
+tap PLAY
+wait 100
+# SAVE held + white key 2: pattern 1 pasted onto 2, the bar's lane with it
+press SAVE
+tapkey w1
+release SAVE
+expect lanes 2
+tap HOME
+tapkey w1
+wait 100
+expect pattern 2
+expect ppat2 2
+expect laneval1.0.9.0 20
+expect laneval1.0.9.1 100

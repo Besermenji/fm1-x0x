@@ -62,7 +62,7 @@ const uint8_t *plat_slot(int k, int z, uint32_t *nsamples, uint32_t *rate, char 
 
 /* audio load in % of the render budget, and xruns since boot (device: from the ISR) */
 uint32_t plat_cpu_pct(void);
-/* the second core: started at power-on, idle (engine.c gives it no job) */
+/* the second core: 303 B renders there while the first renders 303 A (engine.c) */
 int plat_cpu2_set(int on);             /* main loop: 0 = done; -1 = it did not start (one core) */
 int plat_cpu2_on(void);
 int plat_cpu2_run(void (*fn)(uint32_t), uint32_t arg);   /* ISR: 1 = the second core has it */

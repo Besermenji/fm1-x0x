@@ -2,7 +2,6 @@
 /* X0X audio engine; see engine.h. */
 #include "engine.h"
 #include "plat.h"
-#include "../dsp/drum909.h"
 #include "../dsp/bass303.h"
 #include "../dsp/fxbus.h"
 #include "../dsp/master.h"
@@ -20,11 +19,9 @@ volatile uint32_t eng_prof[ENG_PROF_N], eng_prof_frames;
 seq_t seq;
 volatile uint8_t eng_step[NTRACKS];
 volatile uint16_t eng_peak[NPARTS];
-volatile uint8_t eng_hit[NKIT][NDRUM];
 int16_t eng_scope[SCOPE_N];
 volatile uint32_t eng_scope_w;
 
-static drum909_t d909 POOL;
 static bass303_t b303[NBASS] POOL;
 static fxbus_t fx POOL;
 static master_t mst;
@@ -41,8 +38,7 @@ void engine_motion_reset(void) { mot_release_req = 1; }   /* lanes changed under
 
 /* overload guard: past the CPU (a block over 92%, or 85% on average) the two 303s drop their
  * oversampling (~12% of the CPU: a little aliasing on bright notes); after 3 s back under 65% it
- * returns. The platform reports each
- * block's load after rendering it (engine_load, same context as engine_render); the change is
+ * returns. The platform reports each block's load after rendering it (engine_load, same context as engine_render); the change is
  * made at the start of the next block. Off during the PERF test, which measures the full cost. */
 #define GUARD_ON_LAST 92u
 #define GUARD_ON_AVG 85u
@@ -83,19 +79,19 @@ static void guard_apply(void)
         bass303_set_lite(&b303[k], guard_on);
 }
 
-/* mixer: per part Level, Rev send, Dly send (a drum machine's add to its voices' own sends) */
+/* mixer: per part Level, Rev send, Dly send, Pan */
 static const x0x_param_t MIX_P[MX_NPARAMS] = {{"LEVEL", 127, 100, 0}, {"REV", 127, 0, 0}, {"DLY", 127, 0, 0},
                                                {"PAN", 127, 64, 0}};
-static const char *const PART_NAMES[NPARTS] = {"909", "303 A", "303 B"};
+static const char *const PART_NAMES[NPARTS] = {"303 A", "303 B"};
 static float mix_level[NPARTS], mix_rev[NPARTS], mix_dly[NPARTS];
 /* pan: a balance law. Centre is full level on both sides (a centred mix is the mono one exactly);
  * turning toward a side fades the other out along a quarter cosine, the near side stays at 1 */
-static float mix_pl[NPARTS] = {1, 1, 1}, mix_pr[NPARTS] = {1, 1, 1};
+static float mix_pl[NPARTS] = {1, 1}, mix_pr[NPARTS] = {1, 1};
 
 /* ------------------------------------------------------- command queue --- */
 /* uint32 commands, single producer (main loop) / single consumer (audio ISR):
  * type:4 | a:8 | b:8 | c:12 */
-enum { C_PARAM_T0 = 0, C_DRUM = 8, C_BON, C_BOFF, C_NOP };
+enum { C_PARAM_T0 = 0, C_BON = 8, C_BOFF, C_NOP };
 #define CQ 1024u
 static uint32_t cq[CQ];
 static volatile uint32_t cq_w, cq_r;
@@ -118,10 +114,13 @@ static int fx_param_at(int v, int i)
     return v >= 0 && i >= 0 && i < NPARAMS_MAX && k < fxbus_nparams() ? k : -1;
 }
 
+/* sound_t keeps NVOICES_MAX voices a target: the 303s, the mixer's parts and FX's 16-param voices must fit */
+typedef char voices_fit[(NBASS <= NVOICES_MAX && NPARTS <= NVOICES_MAX &&
+                         (FX_NPARAMS + NPARAMS_MAX - 1) / NPARAMS_MAX <= NVOICES_MAX) ? 1 : -1];
+
 int engine_nvoices(int t)
 {
     switch (t) {
-    case T_909: return DR_NUM + 1;
     case T_303: return NBASS;
     case T_FX: return (fxbus_nparams() + NPARAMS_MAX - 1) / NPARAMS_MAX;
     case T_MIX: return NPARTS;
@@ -132,7 +131,6 @@ int engine_nvoices(int t)
 int engine_nparams(int t, int v)
 {
     switch (t) {
-    case T_909: return drum909_nparams(v);
     case T_303: return bass303_nparams();
     case T_FX: {
         const int n = fxbus_nparams() - v * NPARAMS_MAX;
@@ -147,7 +145,6 @@ int engine_nparams(int t, int v)
 const x0x_param_t *engine_param(int t, int v, int i)
 {
     switch (t) {
-    case T_909: return drum909_param(v, i);
     case T_303: return bass303_param(i);
     case T_FX: return fxbus_param(fx_param_at(v, i));
     case T_MIX: return (i >= 0 && i < MX_NPARAMS) ? &MIX_P[i] : 0;
@@ -156,12 +153,10 @@ const x0x_param_t *engine_param(int t, int v, int i)
     }
 }
 
-static const char *const N909[DR_NUM + 1] = {"BD", "SD", "LT", "MT", "HT", "RS", "CP", "CH", "OH", "CR", "RD", "KIT"};
 
 const char *engine_voice_name(int t, int v)
 {
     switch (t) {
-    case T_909: return (v >= 0 && v <= DR_NUM) ? N909[v] : "";
     case T_303: return v ? "303 B" : "303 A";
     case T_MIX: return (v >= 0 && v < NPARTS) ? PART_NAMES[v] : "";
     case T_FX: return "FX";
@@ -173,7 +168,6 @@ const char *engine_voice_name(int t, int v)
 static void apply_param(int t, int v, int i, int val)    /* ISR */
 {
     switch (t) {
-    case T_909: drum909_set(&d909, v, i, val); break;
     case T_303: if (v >= 0 && v < NBASS) bass303_set(&b303[v], i, val); break;
     case T_FX: fxbus_set(&fx, fx_param_at(v, i), val); break;
     case T_MIX:
@@ -243,14 +237,9 @@ void engine_sound_defaults(sound_t *s)
                 const x0x_param_t *p = engine_param(t, v, i);
                 s->v[t][v][i] = p ? p->def : 0;
             }
-    /* the factory mix: big beat (Chemical Brothers, Fatboy Slim). The 909's kick sits under, the 303
-     * screams through its RAT; the master squeezes and pumps. Each engine's own voicing (its pot
-     * defaults) is left as its original; only these are X0X's. */
-    s->v[T_MIX][PART_909][MX_LEVEL] = 75;            /* 9W9's kit is hot (it drives its own glue): -5 dB */
-    s->v[T_909][DR_BD][3] = 61;                      /* its kick under, its clap and hats over */
-    s->v[T_909][DR_BD][2] = 80;                      /* the kick: a little shorter, and driven. Its Attack */
-    s->v[T_909][DR_BD][6] = 30;                      /* stays 9W9's 13: at 50 its tick was 12 dB louder, a click on every kick */
-    s->v[T_909][DR_OH][1] = 60;
+    /* the factory mix: big beat (Chemical Brothers, Fatboy Slim). The 303 screams through its RAT; the
+     * master squeezes. Each engine's own voicing (its pot defaults) is left as its original;
+     * only these are X0X's. */
     for (v = 0; v < NBASS; v++) {                    /* acid: low cutoff, high resonance, a long sweep, RAT */
         s->v[T_303][v][BASS303_CUTOFF] = 48;
         s->v[T_303][v][BASS303_RESO] = 100;
@@ -263,17 +252,12 @@ void engine_sound_defaults(sound_t *s)
         s->v[T_MIX][PART_303A + v][MX_DLY] = v ? 60 : 80;
         s->v[T_MIX][PART_303A + v][MX_REV] = 12;
     }
-    s->v[T_909][DR_CP][5] = 50;                      /* the clap in the room (90 drowned it) */
-    s->v[T_909][DR_LT][1] = 92;                      /* the toms: shorter than 9W9's (its low tom rang */
-    s->v[T_909][DR_MT][1] = 88;                      /* on for 1.7 s, which reads as reverb) */
-    s->v[T_909][DR_HT][1] = 90;
     s->v[T_FX][0][FX_DL_TYPE] = 1;                   /* tape delay, dotted eighths */
     s->v[T_MST][0][MST_RATIO] = 4;                   /* 4:1 */
     s->v[T_MST][0][MST_THRESH] = 64;                 /* -24 dB */
     s->v[T_MST][0][MST_MAKEUP] = 85;                 /* +16 dB: into the limiter */
-    s->v[T_MST][0][MST_ATTACK] = 85;                 /* 10 ms: faster grabbed each kick hard enough to click */
+    s->v[T_MST][0][MST_ATTACK] = 85;                 /* 10 ms: faster grabbed each attack hard enough to click */
     s->v[T_MST][0][MST_RELEASE] = 58;                /* 100 ms: it breathes with the beat */
-    s->v[T_MST][0][MST_PUMP] = 21;                   /* 4 dB of 909-keyed pump */
     s->v[T_MST][0][MST_COMP1] = 95;                  /* the one-knob COMP's nearest to the squash above */
     s->v[T_FX][1][0] = (uint8_t)(16 + s->v[T_FX][0][FX_DL_WEAR] * 111 / 127);   /* TAPE (ui.c R_TAPE): on, its wear */
 }
@@ -290,10 +274,6 @@ void engine_apply_sound(const sound_t *s)
                     engine_set(t, v, i, s->v[t][v][i]);
 }
 
-void engine_drum(int kit, int voice, float vel)
-{
-    cq_put(C_DRUM, (uint32_t)kit, (uint32_t)voice, (uint32_t)(vel * 4095.0f));
-}
 void engine_bass_on(int part, int note, int accent, int slide)
 {
     cq_put(C_BON, (uint32_t)part, (uint32_t)note, (uint32_t)((accent ? 1 : 0) | (slide ? 2 : 0)));
@@ -301,17 +281,17 @@ void engine_bass_on(int part, int note, int accent, int slide)
 void engine_bass_off(int part) { cq_put(C_BOFF, (uint32_t)part, 0, 0); }
 
 /* ------------------------------------------------------- sequencer sink --- */
-/* probability: each part's (and drum track's) chance on the step playing now, set by its T_PROB lane
- * before the step fires (motion_step runs first); 100 = always */
-static uint8_t prob[NPARTS][NDRUM];
+/* probability: each part's chance on the step playing now, set by its T_PROB lane before the step fires
+ * (motion_step runs first); 100 = always */
+static uint8_t prob[NPARTS];
 static uint32_t prob_rng = 0x2545F491u;
-static int prob_skip(int part, int v)                 /* ISR: 1 = this hit does not play */
+static int prob_skip(int part)                        /* ISR: 1 = this step does not play */
 {
-    uint32_t p = prob[part][v];
+    uint32_t p = prob[part];
     if (p > 100u && p < PROB_COND + PROB_NCOND) {      /* A:B: the A-th of every B passes (seq_track_t.bars) */
         int a, b;
         prob_cond((int)p - PROB_COND, &a, &b);
-        return (int)(seq.t[part].bars % (uint32_t)b) != a - 1;
+        return (int)(seq.t[TRK_BASS0 + part].bars % (uint32_t)b) != a - 1;
     }
     if (p >= 100u)
         return 0;
@@ -320,31 +300,20 @@ static int prob_skip(int part, int v)                 /* ISR: 1 = this hit does 
     prob_rng ^= prob_rng << 5;
     return prob_rng % 100u >= p;
 }
-static void s_drum(void *x, int kit, int v, float vel);
-static int s_drum_seq(void *x, int kit, int v, float vel)
-{
-    if (prob_skip(kit, v))
-        return 0;
-    s_drum(x, kit, v, vel);
-    return 1;
-}
-static void s_drum(void *x, int kit, int v, float vel)
-{
-    (void)x;
-    if (v == 0)                          /* BD (the kit's track 1): the master's PUMP key */
-        master_key(&mst, vel);
-    if ((unsigned)kit < NKIT && (unsigned)v < NDRUM)   /* MIX's drum pages: the track's meter jumps */
-        eng_hit[kit][v] = (uint8_t)(vel >= 1.0f ? 255 : (int)(vel * 255.0f));
-    if (kit == 0)
-        drum909_trigger(&d909, v, vel);
-}
+#ifdef X0X_HOST
+uint32_t eng_host_played;              /* the simulator's tests: sequenced 303 notes that sounded */
+#endif
 static void s_bon(void *x, int p, int note, int acc, int sl)
 {
     (void)x;
-    if (prob_skip(PART_303A + p, 0))                  /* skipped: a rest */
+    if (prob_skip(PART_303A + p)) {                   /* skipped: a rest */
         bass303_note_off(&b303[p]);
-    else
-        bass303_note_on(&b303[p], note, acc, sl);
+        return;
+    }
+#ifdef X0X_HOST
+    eng_host_played++;
+#endif
+    bass303_note_on(&b303[p], note, acc, sl);
 }
 static void s_boff(void *x, int p) { (void)x; bass303_note_off(&b303[p]); }
 static void s_midi(void *x, uint8_t st, uint8_t d1, uint8_t d2)
@@ -374,8 +343,8 @@ static void mot_apply(void *x, int t, int v, int i, int val)
 {
     (void)x;
     if (t == T_PROB) {
-        if ((v >> 4) < NPARTS && (v & 15) < NDRUM)
-            prob[v >> 4][v & 15] = (uint8_t)val;
+        if ((v >> 4) < NPARTS)
+            prob[v >> 4] = (uint8_t)val;
     } else if (t < NTARGETS) {
         apply_param(t, v, i, val);
         cc_motion(t, v, i, val);                      /* CC OUT ALL: what the lane plays goes out too */
@@ -385,38 +354,30 @@ static void mot_apply(void *x, int t, int v, int i, int val)
 int engine_motion_part(int t, int v)
 {
     switch (t) {
-    case T_909: return PART_909;
     case T_303: return PART_303A + (v & 1);
-    case T_MIX: return v < NPARTS ? v : PART_909;
-    case T_PROB: return (v >> 4) < NPARTS ? v >> 4 : PART_909;
-    default: return PART_909;                     /* FX, master: the bar */
+    case T_MIX: return v < NPARTS ? v : TRK_BAR;
+    case T_PROB: return (v >> 4) < NPARTS ? v >> 4 : TRK_BAR;
+    default: return TRK_BAR;                      /* FX, master: the bar */
     }
 }
 int engine_motion_value(int k) { return motion_value(&mot, k); }
 void engine_motion_rec(int k) { motion_req_rec(&mot, k); }
 void engine_motion_hold(int k) { motion_req_hold(&mot, k); }
-static const seq_sink_t SINK = {s_drum_seq, s_bon, s_boff, s_midi, s_step, 0};
+static const seq_sink_t SINK = {s_bon, s_boff, s_midi, s_step, 0};
 
 /* ------------------------------------------------------------- MIDI CC --- */
 /* The fixed CC map (engine.h). A part's CCs on its own channel, the mixer's, the FX's and the master's on
  * MIX MIDI CH. In: the ISR passes each CC to the main loop through a ring (ui.c midicc.c sets it as its
  * knob). Out: the main loop sends what is changed by hand, the ISR what the lanes play (ALL), notes first. */
 static const uint8_t BASS_CC[BASS303_NPARAMS] = {16, 17, 18, 19, 20, 21, 24, 25, 22, 26, 23, 27};
-/* each drum voice's Level, Tune and Decay pots (255: none); tests/host/midicc_test.c checks them by name */
-#define NO_POT 255u
-static const uint8_t DRUM_POT[NKIT][NDRUM][3] = {
-    {{3, 0, 2}, {4, 0, 3}, {2, 0, 1}, {2, 0, 1}, {2, 0, 1}, {0, 1, NO_POT}, {0, 1, 2}, {1, 2, 0}, {1, 2, 0},
-     {1, 0, 2}, {1, 0, 2}}};
-static const uint8_t DRUM_CC0[3] = {102, 20, 70};       /* voice 1's Level, Tune, Decay; voice k: + k */
-static const uint8_t KIT_ACCENT[NKIT] = {0};            /* the kit's Accent pot */
 static const uint8_t MIX_CC[MX_NPARAMS] = {7, 91, 93, 10};   /* a part's level, sends, pan */
-#define MIX_LEVEL_CC 102                                /* MIX MIDI CH: the parts' levels, 102-104 */
+#define MIX_LEVEL_CC 102                                /* MIX MIDI CH: the parts' levels, 102-103 */
 static const struct { uint8_t cc, t, v, i; } MIXCH_MAP[] = {   /* MIX MIDI CH; the aliases last */
-    {16, T_FX, 0, FX_DRIVE},       {17, T_MST, 0, MST_COMP1},    {18, T_MST, 0, MST_PUMP},
-    {19, T_MST, 0, MST_DJF},       {71, T_MST, 0, MST_RESO},     {20, T_FX, 0, FX_RV_DECAY},
-    {21, T_FX, 0, FX_RV_TONE},     {22, T_FX, 0, FX_DL_TIME},    {23, T_FX, 0, FX_DL_FDBK},
-    {24, T_FX, 0, FX_DL_TONE},     {25, T_FX, 1, 0},             {74, T_MST, 0, MST_DJF}};
-#define MIXCH_SENT 11                                   /* the entries before the aliases */
+    {16, T_FX, 0, FX_DRIVE},       {17, T_MST, 0, MST_COMP1},    {19, T_MST, 0, MST_DJF},
+    {71, T_MST, 0, MST_RESO},      {20, T_FX, 0, FX_RV_DECAY},   {21, T_FX, 0, FX_RV_TONE},
+    {22, T_FX, 0, FX_DL_TIME},     {23, T_FX, 0, FX_DL_FDBK},    {24, T_FX, 0, FX_DL_TONE},
+    {25, T_FX, 1, 0},              {74, T_MST, 0, MST_DJF}};
+#define MIXCH_SENT 10                                   /* the entries before the aliases */
 static volatile uint8_t cc_mode POOL, cc_mix POOL;      /* CC OUT; MIX MIDI CH 0-15 (SEQ_CH_OFF: none) */
 void engine_cc_config(int mode, int mix_ch)
 {
@@ -428,7 +389,7 @@ int engine_cc_chan(int role) { return role < NPARTS ? seq.ch[role] : cc_mix; }
 int engine_cc_param(int role, int cc, int *t, int *v, int *i)
 {
     uint32_t k;
-    int p = -1, kit;
+    int p = -1;
     *v = 0;
     if (role < NPARTS)
         for (k = 0; k < MX_NPARAMS; k++)
@@ -439,21 +400,6 @@ int engine_cc_param(int role, int cc, int *t, int *v, int *i)
                 return 1;
             }
     switch (role) {
-    case PART_909:
-        kit = 0;
-        *t = T_909;
-        if (cc == 12) {
-            *v = NDRUM;
-            *i = KIT_ACCENT[kit];
-            return 1;
-        }
-        for (k = 0; k < 3; k++)
-            if (cc >= DRUM_CC0[k] && cc < DRUM_CC0[k] + NDRUM && DRUM_POT[kit][cc - DRUM_CC0[k]][k] != NO_POT) {
-                *v = cc - DRUM_CC0[k];
-                *i = DRUM_POT[kit][*v][k];
-                return 1;
-            }
-        return 0;
     case PART_303A:
     case PART_303B:
         *t = T_303;
@@ -492,18 +438,6 @@ int engine_cc_of(int t, int v, int i, int *role)
     case T_303:
         *role = PART_303A + (v & 1);
         return i >= 0 && i < BASS303_NPARAMS ? BASS_CC[i] : -1;
-    case T_909: {
-        int kit = 0;
-        *role = kit;
-        if (v == NDRUM)
-            return i == KIT_ACCENT[kit] ? 12 : -1;
-        if (v < 0 || v >= NDRUM)
-            return -1;
-        for (k = 0; k < 3; k++)
-            if (DRUM_POT[kit][v][k] == i)
-                return DRUM_CC0[k] + v;
-        return -1;
-    }
     default:
         *role = NPARTS;
         for (k = 0; k < MIXCH_SENT; k++)
@@ -527,7 +461,7 @@ static void cc_put(int ch, int cc, int val, int isr)
     else
         plat_midi_out_main(pkt);
 }
-/* a parameter's CC out, on its part's channel or MIX MIDI CH (a part's level also on MIX MIDI CH's 102-104):
+/* a parameter's CC out, on its part's channel or MIX MIDI CH (a part's level also on MIX MIDI CH's 102-103):
  * the packets sent, 0 none */
 static int cc_out(int t, int v, int i, int val, uint32_t *key, int isr)
 {
@@ -572,7 +506,7 @@ static void cc_motion(int t, int v, int i, int val)    /* ISR */
     int n;
     if (cc_mode != CC_OUT_ALL || cc_lanes_sent + (t == T_MIX && i == MX_LEVEL ? 2 : 1) > CC_LANES_BLOCK ||
         plat_midi_out_room() < CC_ROOM + 2)
-        return;                                         /* (a level goes out twice: its part's 7 and 102-104) */
+        return;                                         /* (a level goes out twice: its part's 7 and 102-103) */
     n = cc_out(t, v, i, val, &key, 1);
     if (n) {
         cc_lanes_sent = (uint8_t)(cc_lanes_sent + n);
@@ -637,7 +571,7 @@ int engine_pc_take(int *pc)
     *pc = pc_last;
     return 1;
 }
-/* What a mapped PC does, in this one place: every part cues the pattern for the 909's next bar (at once
+/* What a mapped PC does, in this one place: every part cues the pattern for the next bar (at once
  * when stopped) and a chain ends, as turning PRESETS on HOME does. Not settled: whether the sender's PC
  * comes when its pattern is picked or when it switches is unmeasured, and the latter would want the
  * pattern at once, on the downbeat, instead. ISR: flag writes only */
@@ -665,7 +599,7 @@ static void midi_in(uint32_t pkt)
 {
     uint8_t st = (uint8_t)(pkt >> 8), d1 = (uint8_t)(pkt >> 16) & 0x7F, d2 = (uint8_t)(pkt >> 24) & 0x7F;
     uint8_t ch = st & 0x0F, ty = st & 0xF0;
-    int k, v;
+    int k;
     switch (st) {
     case 0xF8: seq_ext_clock(&seq); return;
     case 0xFA: seq_start(&seq); return;
@@ -691,13 +625,6 @@ static void midi_in(uint32_t pkt)
     }
     if (ty == 0x90 && d2 == 0)
         ty = 0x80;
-    for (k = 0; k < NKIT; k++)                          /* each part on its own channel (GLO): the drum */
-        if (seq.ch[k] == ch && ty == 0x90) {             /* machine on GM drum notes */
-            static const uint8_t GM[NDRUM] = {36, 38, 41, 45, 50, 37, 39, 42, 46, 49, 51};
-            for (v = 0; v < NDRUM; v++)
-                if (GM[v] == d1)
-                    s_drum(0, k, v, (float)d2 / 127.0f);
-        }
     for (k = 0; k < NBASS; k++)                         /* the 303s: overlapping notes slide */
         if (seq.ch[TRK_BASS0 + k] == ch) {
             if (ty == 0x90) {
@@ -720,8 +647,6 @@ static void drain(void)
         r++;
         if (type < 8u)
             apply_param((int)type, (int)a, (int)b, (int)v);
-        else if (type == C_DRUM)
-            s_drum(0, (int)a, (int)b, (float)v / 4095.0f);
         else if (type == C_BON && a < NBASS)
             bass303_note_on(&b303[a], (int)b, (int)(v & 1u), (int)((v >> 1) & 1u));
         else if (type == C_BOFF && a < NBASS)
@@ -775,93 +700,75 @@ __attribute__((noinline)) static void add_glide(float *dst, const float *src, gl
         c = t;
     g->cur = c;
 }
-/* each part's gains: dry left and right, its reverb and delay sends, and (drums) the voices' own sends */
-enum { GL_L, GL_R, GL_REV, GL_DLY, GL_VREV, GL_VDLY, GL_N };
-static glide_t mix_glide[NPARTS][GL_N] = {
-    {{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}}, {{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}},
-    {{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}}};
+/* each part's gains: dry left and right, its reverb and delay sends */
+enum { GL_L, GL_R, GL_REV, GL_DLY, GL_N };
+static glide_t mix_glide[NPARTS][GL_N] = {{{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}},
+                                          {{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}}};
 static void mix_targets(int p, float g)                     /* g: the part level */
 {
     glide_set(&mix_glide[p][GL_L], g * mix_pl[p]);
     glide_set(&mix_glide[p][GL_R], g * mix_pr[p]);
     glide_set(&mix_glide[p][GL_REV], g * mix_rev[p]);
     glide_set(&mix_glide[p][GL_DLY], g * mix_dly[p]);
-    glide_set(&mix_glide[p][GL_VREV], g);
-    glide_set(&mix_glide[p][GL_VDLY], g);
 }
 
 #if X0X_DEBUG
 /* development: what one block cost, for the worst-block record (main_fm1.c render_block) */
-volatile uint32_t eng_dbg_nsub;                /* stretches */
+volatile uint32_t eng_dbg_wait, eng_dbg_nsub;  /* 24 MHz ticks waiting for core 1, stretches */
 #endif
 
-/* the mix of one stretch between two events: dry left and right, the reverb and delay sends;
- * mono the 909's kit send */
-static float dry_l[256], dry_r[256], rev[256], dly[256], mono[256];
+/* the mix of one stretch between two events: dry left and right, the reverb and delay sends */
+static float dry_l[256], dry_r[256], rev[256], dly[256];
+/* the block as it plays out; before the FX write it, each stretch's 303 A (out_l) and 303 B (out_r) */
+static float out_l[256], out_r[256];
 
-/* a glide applied in place to a buffer that started at zero: buf * c is 0 + buf * c exactly, so this
- * is add_glide(zeros, buf) to the bit (the same steps of c) */
-__attribute__((noinline)) static void scale_glide(float *buf, glide_t *g, uint32_t n)
+/* the second core's job (or the first's, after 303 A, with one core): 303 B's stretch into out_r. arg:
+ * bits 0..8 the samples, bits 9..16 the stretch's first, bit 17 not timed (the cycle counter is the
+ * first core's) */
+#define JOB_UNTIMED (1u << 17)
+static void core2_job(uint32_t arg)
 {
-    uint32_t i;
-    float c = g->cur, t = g->tgt;
-    if (c == t) {
-        for (i = 0; i < n; i++)
-            buf[i] *= c;
-        return;
-    }
-    for (i = 0; i < n; i++) {
-        c += (t - c) * GLIDE_A;
-        buf[i] *= c;
-    }
-    if (fm_fabsf(t - c) < 1e-5f)
-        c = t;
-    g->cur = c;
+    uint32_t pt = arg & JOB_UNTIMED ? 0 : plat_cycles();
+    bass303_render(&b303[1], out_r + (arg >> 9 & 0xFFu), (int)(arg & 0x1FFu));
+    if (!(arg & JOB_UNTIMED))
+        PROF_ADD(PR_303B, pt);
 }
 
-/* a drum machine's mix, from its render (L, R, voice sends; mono, its kit send) */
-__attribute__((noinline)) static void kit_sends(int b, const float *m, uint32_t n)
+/* one stretch from sample `at`: 303 A here while the second core renders 303 B, then both mixed in, A
+ * first (the same sums either way) */
+static void render_sub(uint32_t at, uint32_t n)
 {
-    add_glide(rev, m, &mix_glide[b][GL_REV], n);
-    add_glide(dly, m, &mix_glide[b][GL_DLY], n);
-    meter(b, m, mix_level[b], n);
-}
-
-/* one stretch: the 909 (into the mix, in place), then the 303s, mixed in that order */
-static void render_sub(float *out_l, float *out_r, uint32_t n)
-{
-    float *bb[NBASS] = {out_l, out_r};
+    float *bb[NBASS] = {out_l + at, out_r + at};
     int idle[NBASS], b;
-    uint32_t i;
+    uint32_t arg = n | at << 9, i, pt;
+    int on2;
+    for (b = 0; b < NBASS; b++)
+        idle[b] = b303[b].idle;                           /* idle: the render writes zeros */
+    on2 = plat_cpu2_run(core2_job, arg | JOB_UNTIMED);
     for (i = 0; i < n; i++)
         dry_l[i] = dry_r[i] = rev[i] = dly[i] = 0.0f;
-    {   /* the 909, straight into the mix: L, R and its voices' sends, then scaled in place */
-        PROF_T(p9);
-        if (!drum909_active(&d909)) {
-            drum909_render(&d909, mono, mono, mono, (int)n);   /* writes nothing; advances the noise */
-            drum909_pan_settle(&d909);                    /* silent: pans move at once, no glide */
-        } else {
-            drum909_render_st(&d909, dry_l, dry_r, rev, dly, (int)n);
-            mix_targets(PART_909, mix_level[PART_909]);
-            for (i = 0; i < n; i++)                       /* the kit send: the whole machine, both sides */
-                mono[i] = (dry_l[i] + dry_r[i]) * 0.5f;   /* (centred: L exactly) */
-            scale_glide(dry_l, &mix_glide[PART_909][GL_L], n);   /* then the part's PAN over the kit */
-            scale_glide(dry_r, &mix_glide[PART_909][GL_R], n);
-            scale_glide(rev, &mix_glide[PART_909][GL_VREV], n);
-            scale_glide(dly, &mix_glide[PART_909][GL_VDLY], n);
-            kit_sends(PART_909, mono, n);
-        }
-        PROF_ADD(PR_909, p9);
+    {
+        PROF_T(pa);
+        bass303_render(&b303[0], bb[0], (int)n);
+        PROF_ADD(PR_303A, pa);
     }
-    for (b = 0; b < NBASS; b++) {
-        PROF_T(pb);
-        idle[b] = b303[b].idle;                           /* idle: the render writes zeros */
-        bass303_render(&b303[b], bb[b], (int)n);
-        PROF_ADD(PR_303A + b, pb);
-    }
+    pt = plat_cycles();
 #if X0X_DEBUG
     eng_dbg_nsub++;
+    {
+        uint32_t w0 = plat_ticks24();
+        int failed = on2 && plat_cpu2_wait();
+        eng_dbg_wait += plat_ticks24() - w0;
+        if (failed)
+            on2 = 0;
+    }
+    if (!on2)
+#else
+    if (!on2 || plat_cpu2_wait())
 #endif
+        core2_job(arg);                                   /* one core (or the second failed): here */
+    else
+        PROF_ADD(PR_303B, pt);                            /* what the first core waited for the second */
     for (b = 0; b < NBASS; b++) {
         int p = PART_303A + b;
         if (idle[b])
@@ -875,14 +782,13 @@ static void render_sub(float *out_l, float *out_r, uint32_t n)
     }
     {
         PROF_T(pf);
-        fxbus_process_st(&fx, dry_l, dry_r, rev, dly, out_l, out_r, (int)n);
+        fxbus_process_st(&fx, dry_l, dry_r, rev, dly, bb[0], bb[1], (int)n);
         PROF_ADD(PR_FX, pf);
     }
 }
 
 void engine_render(int32_t *out_lr, uint32_t n)
 {
-    static float out_l[256], out_r[256];
     uint32_t done = 0, i;
     float vol = usb_full ? 1.0f : (float)plat_master() / 4096.0f;   /* (FULL: engine_volume) */
     int p;
@@ -907,7 +813,7 @@ void engine_render(int32_t *out_lr, uint32_t n)
     }
     while (done < n) {
         uint32_t k = seq_until_event(&seq, n - done);
-        render_sub(out_l + done, out_r + done, k);
+        render_sub(done, k);
         {
             PROF_T(pt);
             seq_advance(&seq, k, &SINK);
@@ -946,9 +852,8 @@ void engine_master_format(int i, char *buf) { master_format(&mst, i, buf); }
 void engine_init(pattern_t *patterns, song_t *song, lane_t *lanes, const sound_t *base)
 {
     int p;
-    for (p = 0; p < NPARTS * NDRUM; p++)
-        prob[p / NDRUM][p % NDRUM] = 100;             /* every step plays, until a lane says */
-    drum909_init(&d909);
+    for (p = 0; p < NPARTS; p++)
+        prob[p] = 100;                                /* every step plays, until a lane says */
     bass303_init(&b303[0]);
     bass303_init(&b303[1]);
     fxbus_init(&fx, dly_buf, DLY_LEN);

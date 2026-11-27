@@ -1,7 +1,6 @@
 # PERF: the performance screen, and PERF TEST (three patterns of its own on the factory sound), which
 # must put back everything it changed: the patterns, the sound, the tempo, the mutes, the song mode.
 wait 300
-tapkey b0
 tapkey w0
 tapkey w8
 press HOME
@@ -10,10 +9,10 @@ release HOME
 expect tempo 120
 tap HOME
 tapkey b1
-expect mute 2048
-# GLO > PERFORMANCE (the twentieth row)
+expect mute 2
+# GLO > PERFORMANCE (the nineteenth row)
 tap GLO
-turn SELECT 19
+turn SELECT 18
 tap SEL
 expect view 7
 tap PLAY
@@ -39,9 +38,9 @@ shot p03_results.png
 expect patptr 1
 expect playing 0
 expect tempo 120
-expect mute 2048
-expect hit0.0.8 1
-expect sound1.0.0 48
+expect mute 2
+expect gate0.8 1
+expect sound0.0.0 48
 # run it again and stop it halfway with HOME: everything back as well
 expect view 7
 tap SEL
@@ -57,4 +56,4 @@ expect perftest -1
 expect patptr 1
 expect playing 0
 expect tempo 120
-expect mute 2048
+expect mute 2

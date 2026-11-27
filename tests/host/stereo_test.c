@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* X0X stereo: a centred mix must be the mono one exactly, so the stereo paths are held to the mono
  * ones (themselves held to 9W9 and Open303 references elsewhere):
- *  - master_process_st with l == r is master_process, bit for bit, compressor, PUMP, filter, limiter;
+ *  - master_process_st with l == r is master_process, bit for bit, compressor, filter, limiter;
  *  - fxbus_process_st with dry l == r and no reverb is fxbus_process on both sides, bit for bit;
  *  - with reverb, the left is the mono reverb exactly and the right is a different (decorrelated) one;
  *  - PING: an impulse into the delay comes back on the left one time later, on the right two.
@@ -12,7 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../firmware/src/dsp/master.h"
-#define X0X_DRUM_TABLES_DEFINE              /* no drum909.c in this link: the tables are defined here */
 #include "../../firmware/src/dsp/fxbus.h"
 
 #define N 256
@@ -63,8 +62,8 @@ int main(void)
     int b, i, same = 1;
     master_init(&m1);
     master_init(&m2);
-    {   /* everything on: comp, PUMP, a resonant filter, the limiter */
-        static const int P[][2] = {{MST_THRESH, 20}, {MST_RATIO, 90}, {MST_PUMP, 80}, {MST_MODE, 1},
+    {   /* everything on: comp, a resonant filter, the limiter */
+        static const int P[][2] = {{MST_THRESH, 20}, {MST_RATIO, 90}, {MST_MODE, 1},
                                    {MST_CUTOFF, 70}, {MST_RESO, 90}, {MST_LIMIT, 1}, {MST_MAKEUP, 100}};
         for (i = 0; i < (int)(sizeof P / sizeof P[0]); i++) {
             master_set(&m1, P[i][0], P[i][1]);
@@ -72,10 +71,6 @@ int main(void)
         }
     }
     for (b = 0; b < BLOCKS; b++) {
-        if (b % 40 == 0) {
-            master_key(&m1, 1.0f);
-            master_key(&m2, 1.0f);
-        }
         for (i = 0; i < N; i++)
             x[i] = 1.6f * rnd() * (float)(b % 7) / 6.0f;
         memcpy(a, x, sizeof x);
@@ -85,7 +80,7 @@ int main(void)
         master_process_st(&m2, l, r, N, 0.9f);
         same &= !memcmp(a, l, sizeof a) && !memcmp(a, r, sizeof a);
     }
-    check(same, "master: centred stereo == mono, bit for bit (comp, PUMP, filter, limiter)");
+    check(same, "master: centred stereo == mono, bit for bit (comp, filter, limiter)");
 
     fxbus_init(&f1, dl1, 88200);
     fxbus_init(&f2, dl2, 88200);

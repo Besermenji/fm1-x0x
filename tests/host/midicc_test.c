@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X's MIDI CC map (firmware/src/app/engine.c): each drum voice's CCs reach its Level, Tune and Decay by name;
- * every CC that is not an alias is the one its pot sends back, on its own role; a value sent and taken back in
+/* X0X's MIDI CC map (firmware/src/app/engine.c): every CC that is not an alias is the one its pot sends back, on its own role; a value sent and taken back in
  * is the value it was, for every pot's range; the aliases are never sent. */
 #include <stdio.h>
-#include <string.h>
 #include "../../firmware/src/app/engine.h"
 #include "../../firmware/src/app/plat.h"
 
@@ -23,35 +21,13 @@ void plat_midi_out(uint32_t p) { if (nsent < 4) sent[nsent] = p; nsent++; }
 void plat_midi_out_main(uint32_t p) { plat_midi_out(p); }
 int plat_midi_out_room(void) { return 64; }
 
-static int named(int t, int v, int i, const char *n)
-{
-    const x0x_param_t *d = engine_param(t, v, i);
-    return d && !strcmp(d->name, n);
-}
-
 int main(void)
 {
-    static const uint8_t DEF_CH[NPARTS] = {9, 1, 2};
-    int role, cc, t, v, i, kit, k, x, r2, mapped = 0;
+    static const uint8_t DEF_CH[NPARTS] = {1, 2};
+    int role, cc, t, v, i, k, x, r2, mapped = 0;
     for (k = 0; k < NPARTS; k++)
         seq.ch[k] = DEF_CH[k];
     engine_cc_config(CC_OUT_KNOBS, 0);
-    /* the drum voices: Level 102-112, Tune 20-30, Decay 70-80 (the 909 clap's is its Tail; its rimshot has none) */
-    for (kit = 0; kit < NKIT; kit++)
-        for (v = 0; v < NDRUM; v++) {
-            int tk = T_909, nr = v == 5;
-            CHECK(engine_cc_param(kit, 102 + v, &t, &k, &i) && t == tk && k == v && named(t, v, i, "Level"),
-                  "kit %d voice %d: CC %d is not its Level", kit, v, 102 + v);
-            CHECK(engine_cc_param(kit, 20 + v, &t, &k, &i) && t == tk && k == v && named(t, v, i, "Tune"),
-                  "kit %d voice %d: CC %d is not its Tune", kit, v, 20 + v);
-            if (nr)
-                CHECK(!engine_cc_param(kit, 70 + v, &t, &k, &i), "the 909 rimshot has no Decay");
-            else
-                CHECK(engine_cc_param(kit, 70 + v, &t, &k, &i) && t == tk && k == v &&
-                      (named(t, v, i, "Decay") || (v == 6 && named(t, v, i, "Tail"))),
-                      "kit %d voice %d: CC %d is not its Decay", kit, v, 70 + v);
-        }
-    CHECK(engine_cc_param(PART_909, 12, &t, &v, &i) && named(t, v, i, "Accent"), "the 909 kit's Accent");
     /* every CC there is: an alias or the pot's own; what the pot sends comes back as it was */
     for (role = 0; role <= CC_ROLE_MIX; role++)
         for (cc = 0; cc < 128; cc++) {
@@ -86,11 +62,11 @@ int main(void)
                     break;
             }
         }
-    CHECK(mapped == 80, "%d CCs mapped (80: 909 37, two 303s 32, the mix 11)", mapped);
-    /* a part's level also goes out on MIX MIDI CH's 102-104 */
+    CHECK(mapped == 42, "%d CCs mapped (42: two 303s 32, the mix 10)", mapped);
+    /* a part's level also goes out on MIX MIDI CH's 102-103 */
     nsent = 0;
     engine_cc_send(T_MIX, PART_303B, MX_LEVEL, 100);
-    CHECK(nsent == 2 && (sent[1] >> 16 & 0x7Fu) == 104 && (sent[1] >> 8 & 0xFFu) == 0xB0u, "303 B level on 104");
+    CHECK(nsent == 2 && (sent[1] >> 16 & 0x7Fu) == 103 && (sent[1] >> 8 & 0xFFu) == 0xB0u, "303 B level on 103");
     /* OFF sends nothing; a part whose channel is OFF neither (but its level still on MIX MIDI CH) */
     engine_cc_config(CC_OUT_OFF, 0);
     nsent = 0;
@@ -103,7 +79,7 @@ int main(void)
     CHECK(nsent == 0, "303 A's channel OFF sent %u", nsent);
     nsent = 0;
     engine_cc_send(T_MIX, PART_303A, MX_LEVEL, 64);
-    CHECK(nsent == 1 && (sent[0] >> 16 & 0x7Fu) == 103, "303 A's level on MIX MIDI CH only");
+    CHECK(nsent == 1 && (sent[0] >> 16 & 0x7Fu) == 102, "303 A's level on MIX MIDI CH only");
     printf(fails ? "midicc: %d FAILED\n" : "midicc: all ok\n", fails);
     return fails != 0;
 }

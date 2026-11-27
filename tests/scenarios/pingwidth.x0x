@@ -1,7 +1,7 @@
 # FX > SEL list > PING WIDTH: a new project's is 20 (a narrow ping-pong); up to full from the list;
 # undo and redo carry it to the engine; saved at half width, it loads at half width
 wait 300
-expect sound2.1.1 20
+expect sound1.1.1 20
 expect dlping 1
 expect dlwb 649
 listen
@@ -12,7 +12,7 @@ wait 600
 said PING WIDTH 20, 11 OF 11
 shot pingwidth_list.png
 turn ALGO 127
-expect sound2.1.1 127
+expect sound1.1.1 127
 expect dlping 1
 expect dlwb 0
 shot pingwidth_full.png
@@ -22,25 +22,25 @@ press HOME
 tap REC
 release HOME
 wait 100
-expect sound2.1.1 20
+expect sound1.1.1 20
 expect dlping 1
 expect dlwb 649
 press HOME
 tap PLAY
 release HOME
 wait 100
-expect sound2.1.1 127
+expect sound1.1.1 127
 expect dlping 1
 # half width, saved: loads at half width
 wait 600
 turn ALGO -63
-expect sound2.1.1 64
+expect sound1.1.1 64
 expect dlwb 498
 tap HOME
 tap SAVE
 wait 300
 reboot
 wait 300
-expect sound2.1.1 64
+expect sound1.1.1 64
 expect dlping 1
 expect dlwb 498

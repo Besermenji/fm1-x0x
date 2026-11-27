@@ -510,7 +510,6 @@ static void boot(void)
         project_defaults();
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
-    seq.accent_q7 = proj.set.accent_q7;
     project_apply_io();                             /* clock and notes out, the MIDI channels, the output */
     lcd_fill(0, 0, 240, 240, C_BLACK);
     ui_init();
@@ -617,6 +616,7 @@ static int key_of(const char *s)
 }
 
 static bpart_t line_snap[NBASS];                  /* "snapline" */
+extern uint32_t eng_host_played;                 /* engine.c */
 static pattern_t pat_snap[NPAT];                  /* "snapproj": the patterns, for "expect projsame" */
 /* ------------------------------------------- backup / restore over USB --- */
 /* backup.c's image, made and taken from the simulated store (the device's side and its safety: tests/backup_test.c) */
@@ -712,11 +712,11 @@ static int expect(const char *what, const char *val)
     else if (!strcmp(what, "dirty"))
         got = ui_dirty();
     else if (!strcmp(what, "pattern"))
-        got = seq.ppat[PART_909] + 1;
+        got = seq.ppat[TRK_BAR] + 1;
     else if (!strcmp(what, "cue"))
-        got = seq_cue_of(&seq, PART_909) + 1;
+        got = seq_cue_of(&seq, TRK_BAR) + 1;
     else if (!strncmp(what, "ppat", 4))            /* ppatP: part P's pattern, 1-based */
-        got = seq.ppat[atoi(what + 4) % NPARTS] + 1;
+        got = atoi(what + 4) < NTRACKS ? seq.ppat[atoi(what + 4)] + 1 : -1;   /* ppatT: 303A, 303B, bar */
     else if (!strcmp(what, "dlwb"))                /* ping-pong: an echo's share on the other side, x 1000 */
         got = (int)(engine_fx_dl_wb() * 1000.0f + 0.5f);
     else if (!strcmp(what, "dlping"))              /* ping-pong on (PING WIDTH above 0) */
@@ -743,7 +743,7 @@ static int expect(const char *what, const char *val)
     else if (!strncmp(what, "songbar", 7)) {       /* songbarK.P: bar K (1-based) part P's pattern, 1-based; P 5 = mutes */
         int k, q;
         sscanf(what, "songbar%d.%d", &k, &q);
-        got = q < NPARTS ? proj.arr.song.bar[k - 1].pat[q] + 1 : proj.arr.song.bar[k - 1].mute;
+        got = q < NTRACKS ? proj.arr.song.bar[k - 1].pat[q] + 1 : proj.arr.song.bar[k - 1].mute;
     } else if (!strcmp(what, "lanes"))
         got = motion_count(proj.arr.lane);
     else if (!strncmp(what, "motion", 6)) {        /* motionT.V.I: what that knob's lane plays now (-1 none) */
@@ -774,19 +774,12 @@ static int expect(const char *what, const char *val)
         got = ui.help;
     else if (!strcmp(what, "helpfits"))
         got = help_fits();
+    else if (!strcmp(what, "played"))              /* sequenced 303 notes that sounded (a step's chance) */
+        got = (int)eng_host_played;
     else if (!strcmp(what, "rec"))
         got = ui.rec;
-    else if (!strcmp(what, "liststale")) {        /* the open list's rows for a drum track not the one picked */
-        int i, t = T_909;
-        got = 0;
-        for (i = 0; ui.overlay == O_LIST && i < ui.list_n; i++)
-            if (list_rows[i].kind == R_ENG && list_rows[i].a == t && list_rows[i].b < NDRUM &&
-                list_rows[i].b != ui.sel[ui.part])
-                got++;
-    } else if (!strcmp(what, "listsel"))          /* the open list's selected row, -1 no list */
+    else if (!strcmp(what, "listsel"))             /* the open list's selected row, -1 no list */
         got = ui.overlay == O_LIST ? ui.list_sel : -1;
-    else if (!strcmp(what, "sel"))                  /* the selected track of the part on screen */
-        got = ui.sel[ui.part];
     else if (!strncmp(what, "knobdef", 7)) {        /* knobdefK: knob K (1-4) on this page at its power-on value */
         pref_t r = pg.r[cur_page()][(atoi(what + 7) - 1) & 3];
         const x0x_param_t *d = pref_desc(r);
@@ -845,10 +838,6 @@ static int expect(const char *what, const char *val)
         }
         printf("  ok peak %.1f dBFS\n", db);
         return 0;
-    } else if (!strncmp(what, "hit", 3)) {         /* hitK.V.S: kit K voice V step S set */
-        int k, v, s;
-        sscanf(what, "hit%d.%d.%d", &k, &v, &s);
-        got = sm_get(proj.pat[seq.ppat[k]].drum[k].hit[v], s);
     } else if (!strncmp(what, "gate", 4)) {        /* gateB.S: 303 B step S gate */
         int b, s;
         sscanf(what, "gate%d.%d", &b, &s);
@@ -867,8 +856,6 @@ static int expect(const char *what, const char *val)
         got = proj.sound.v[t][v][i];
     } else if (!strcmp(what, "mute"))
         got = (int)seq.mute;
-    else if (!strcmp(what, "vmute"))                /* drum tracks muted on their own (bit = the track) */
-        got = (int)seq.vmute;
     else {
         printf("FAIL unknown expect %s\n", what);
         return 1;
@@ -1090,10 +1077,6 @@ int main(int argc, char **argv)
             }
             for (i = 0; i < NPAT; i++) {
                 int k;
-                for (k = 0; k < NKIT; k++) {
-                    proj.pat[i].drum[k].len = 64;
-                    proj.pat[i].drum[k].rate = 0;
-                }
                 for (k = 0; k < NBASS; k++) {
                     proj.pat[i].bass[k].len = 64;
                     proj.pat[i].bass[k].rate = 0;
@@ -1105,16 +1088,16 @@ int main(int argc, char **argv)
                 proj.arr.lane[i].used = 0;
         } else if (!strcmp(cmd, "cpu2")) {              /* cpu2 0|1: the simulated second core */
             plat_cpu2_set(atoi(a));
-        } else if (!strcmp(cmd, "fillrandom")) {        /* fillrandom SEED: every pattern's drum hits at random
+        } else if (!strcmp(cmd, "fillrandom")) {        /* fillrandom SEED: every pattern's 303 steps at random
                                                          * (they pack badly: the stream spans several objects) */
-            uint32_t r = (uint32_t)atoi(a) * 2654435761u + 1u, p, k, v, w;
+            uint32_t r = (uint32_t)atoi(a) * 2654435761u + 1u, p, k, v;
             for (p = 0; p < NPAT; p++)
-                for (k = 0; k < NKIT; k++)
-                    for (v = 0; v < NDRUM; v++)
-                        for (w = 0; w < NSW; w++) {
-                            r ^= r << 13, r ^= r >> 17, r ^= r << 5;
-                            proj.pat[p].drum[k].hit[v][w] = r;
-                        }
+                for (k = 0; k < NBASS; k++)
+                    for (v = 0; v < NSTEPS; v++) {
+                        r ^= r << 13, r ^= r >> 17, r ^= r << 5;
+                        proj.pat[p].bass[k].step[v].note = (uint8_t)(24 + r % 72u);
+                        proj.pat[p].bass[k].step[v].flags = (uint8_t)((r >> 8) % 3u | ((r >> 16) & (BS_ACCENT | BS_SLIDE)));
+                    }
             mark_dirty();
         } else if (!strcmp(cmd, "snapproj")) {
             memcpy(pat_snap, proj.pat, sizeof pat_snap);
@@ -1238,7 +1221,7 @@ int main(int argc, char **argv)
            render_budget_ns_total > 0 ? 100.0 * render_ns_total / render_budget_ns_total : 0.0,
            fails ? ", EXPECTATIONS FAILED" : "");
     if (getenv("X0X_PROFILE")) {
-        static const char *const N[ENG_PROF_N] = {"909", "303A", "303B", "FX", "MASTER", "SEQ"};
+        static const char *const N[ENG_PROF_N] = {"303A", "303B", "FX", "MASTER", "SEQ"};
         uint64_t tot = 0;
         int k;
         for (k = 0; k < ENG_PROF_N; k++)

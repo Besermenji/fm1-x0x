@@ -2,7 +2,7 @@
 wait 300
 fakecrash
 tap GLO
-turn SELECT 19
+turn SELECT 18
 tap SEL
 expect view 7
 wait 1200

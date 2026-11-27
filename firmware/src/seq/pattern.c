@@ -9,10 +9,6 @@ void pattern_init(pattern_t *p, uint32_t seed_a, uint32_t seed_b)
     uint8_t *z = (uint8_t *)p;
     for (i = 0; i < sizeof *p; i++)
         z[i] = 0;
-    for (i = 0; i < NKIT; i++) {
-        p->drum[i].len = 16;
-        p->drum[i].rate = RATE_16;
-    }
     for (b = 0; b < NBASS; b++) {
         bpart_t *bp = &p->bass[b];
         bp->len = 16;

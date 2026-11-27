@@ -1,7 +1,6 @@
 # PC IN CH and the PC MAP are saved: the map follows the packed stream with its own CRC. Saved and booted
 # again, both are as they were; a damaged map loads empty and leaves the project and the settings.
 wait 300
-tapkey b0
 tapkey w0
 tapkey w4
 press HOME
@@ -10,7 +9,7 @@ release HOME
 expect tempo 120
 # PC IN CH 10, then PC 112 -> P2 (only the map after the stream can bring it back)
 tap GLO
-turn SELECT 7
+turn SELECT 6
 turn ALGO 10
 expect pcch 10
 midi C9 70 00
@@ -24,7 +23,7 @@ wait 1500
 reboot
 wait 300
 expect tempo 120
-expect hit0.0.4 1
+expect gate0.4 1
 expect pcch 10
 expect pcmap112 2
 expect pcmapped 1
@@ -35,4 +34,4 @@ wait 300
 expect pcmapped 0
 expect pcch 10
 expect tempo 120
-expect hit0.0.4 1
+expect gate0.4 1

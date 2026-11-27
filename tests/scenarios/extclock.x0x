@@ -1,6 +1,5 @@
 # External MIDI clock: start, 24 ppqn at 140 BPM (787.5 samples = 17.857 ms per tick), stop.
 wait 300
-tapkey b0
 tapkey w0
 tapkey w4
 tapkey w8

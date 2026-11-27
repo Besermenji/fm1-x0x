@@ -4,34 +4,30 @@
 wait 300
 expect ccoutset 0
 expect mixchset 0
-# OFF: a knob sends nothing (the 909 BD's TUNE, CC 20 on channel 10)
-expect sound0.0.0 34
+# OFF: a knob sends nothing (303 A's CUTOFF, CC 16 on channel 2)
+expect sound0.0.0 48
 spin K1 1
 wait 100
-expect sound0.0.0 35
+expect sound0.0.0 49
 expect ccouts 0
-# GLO > CC OUT (the sixth row): KNOBS
+# GLO > CC OUT (the fifth row): KNOBS
 tap GLO
-turn SELECT 5
+turn SELECT 4
 turn ALGO 1
 tap GLO
 wait 100
 expect ccoutset 1
 spin K1 1
 wait 100
-expect cc10.20 36
-expect ccouts 1
-# a knob that has no CC (ATTACK) sends nothing
-spin K2 1
-wait 100
+expect cc2.16 50
 expect ccouts 1
 # no echo: a CC that comes in is not sent back
-midi B9 14 50
+midi B1 10 50
 wait 100
 expect sound0.0.0 80
-expect cc10.20 36
+expect cc2.16 50
 expect ccouts 1
-# undo sends the snapshot: every mapped value once (83 CCs), the BD's TUNE as it is now (the turns and the CC
+# undo sends the snapshot: every mapped value once (44 CCs), the CUTOFF as it is now (the turns and the CC
 # were one step: nothing rested 400 ms between them)
 midiclear
 wait 600
@@ -39,12 +35,10 @@ press HOME
 tap REC
 release HOME
 wait 600
-expect sound0.0.0 34
-expect ccouts 83
-expect cc10.20 34
-expect cc10.102 61
+expect sound0.0.0 48
+expect ccouts 44
 expect cc2.16 48
-expect cc1.103 74
+expect cc1.102 74
 expect cc1.25 71
 # and redo
 midiclear
@@ -53,22 +47,22 @@ tap PLAY
 release HOME
 wait 600
 expect sound0.0.0 80
-expect ccouts 83
-expect cc10.20 80
-# GLO > MIX MIDI CH (the seventh row): 16; the master's FILTER (19) then comes on 16, not 1
+expect ccouts 44
+expect cc2.16 80
+# GLO > MIX MIDI CH (the sixth row): 16; the master's FILTER (19) then comes on 16, not 1
 tap GLO
-turn SELECT 6
+turn SELECT 5
 turn ALGO 15
 tap GLO
 wait 100
 expect mixchset 16
 midi B0 13 00
 wait 50
-expect sound4.0.12 64
+expect sound3.0.11 64
 midi BF 13 7F
 wait 50
-expect sound4.0.12 127
-# saved (the autosave), loaded at power-on: the settings kept, the snapshot sent (a level also on 102-104,
+expect sound3.0.11 127
+# saved (the autosave), loaded at power-on: the settings kept, the snapshot sent (a level also on 102-103,
 # now on 16)
 wait 5000
 midiclear
@@ -76,13 +70,13 @@ reboot
 wait 600
 expect ccoutset 1
 expect mixchset 16
-expect ccouts 83
+expect ccouts 44
 expect cc16.19 127
-expect cc16.103 74
-expect cc1.103 -1
+expect cc16.102 74
+expect cc1.102 -1
 # CC OUT back to OFF and MIX MIDI CH to 1, saved: no snapshot goes out at power-on
 tap GLO
-turn SELECT 5
+turn SELECT 4
 turn ALGO -2
 turn SELECT 1
 turn ALGO -15
@@ -98,16 +92,16 @@ expect mixchset 1
 expect ccouts 0
 midi B0 13 20
 wait 50
-expect sound4.0.12 32
+expect sound3.0.11 32
 # ALL: what a lane plays goes out too, and the knob's own value when it stops (a CC wins over the lane for a
 # pass, as a knob). Under KNOBS it does not
 tap GLO
-turn SELECT 5
+turn SELECT 4
 turn ALGO 1
 tap GLO
 wait 100
 expect ccoutset 1
-lanefill 1 0 0 100 100
+lanefill 0 0 0 100 100
 midiclear
 tap PLAY
 wait 1000
@@ -115,7 +109,7 @@ expect ccouts 0
 tap PLAY
 wait 200
 tap GLO
-turn SELECT 5
+turn SELECT 4
 turn ALGO 1
 tap GLO
 wait 100
@@ -127,11 +121,11 @@ expect cc2.16 100
 # the lane's value, come back from a DAW, is its echo: ignored
 midi B1 10 64
 wait 50
-expect sound1.0.0 48
+expect sound0.0.0 80
 # another value is a hand on a controller: taken
 midi B1 10 05
 wait 50
-expect sound1.0.0 5
+expect sound0.0.0 5
 wait 2500
 tap PLAY
 wait 200

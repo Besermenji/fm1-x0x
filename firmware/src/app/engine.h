@@ -1,16 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X audio engine: the three parts, the mixer, the send FX and the master, driven by
+/* X0X audio engine: the two parts, the mixer, the send FX and the master, driven by
  * the sequencer. engine_render() runs in the audio ISR; everything else is called
  * from the main loop and reaches the ISR only through the command queue, so the
  * engines' state is only ever touched by one context.
  *
  * Parameters are addressed as (target, voice, index) -> pot value, the same triple
  * the UI pages, the project file and the command queue use:
- *   T_909           voice = track 0..10, or DR_KIT (= 11) for the kit
  *   T_303           voice = 0 / 1 (303 A / B)
  *   T_FX            fxbus.h params (reverb, delay, master drive / comp), 16 a voice: param k is voice
  *                   k / 16, index k % 16 (voice 0: the first 16; voice 1: TAPE, and those added since)
- *   T_MIX           voice = part 0..2: Level, Rev send, Dly send (drums: on top of the per-voice sends)
+ *   T_MIX           voice = part 0..1: Level, Rev send, Dly send, Pan
  *   T_MST           voice 0: master filter + limiter
  */
 #pragma once
@@ -19,13 +18,13 @@
 #include "../seq/sequencer.h"
 #include "../seq/motion.h"
 
-enum { T_909, T_303, T_FX, T_MIX, T_MST, NTARGETS };
+enum { T_303, T_FX, T_MIX, T_MST, NTARGETS };
 #define T_PROB NTARGETS                /* a lane's pseudo-target: a step's chance, 5..100 % (not in sound_t);
-                                        * voice = part << 4 | drum track (0 on the 303s) */
-enum { PART_909, PART_303A, PART_303B, NPARTS };
+                                        * voice = part << 4 */
+enum { PART_303A, PART_303B, NPARTS };
 /* T_MIX, per part: level, reverb send, delay send, pan (64 = centre) */
 enum { MX_LEVEL, MX_REV, MX_DLY, MX_PAN, MX_NPARAMS };
-#define NVOICES_MAX 12                 /* the 909: 11 tracks + the kit */
+#define NVOICES_MAX 2                  /* the 303s, the mixer's parts, FX's 16-param voices (engine.c checks) */
 #define NPARAMS_MAX 16                 /* params per (target, voice) */
 #define FX_VOICE(k) ((k) / NPARAMS_MAX)   /* T_FX's voice and index of fxbus.h's parameter k */
 #define FX_INDEX(k) ((k) % NPARAMS_MAX)
@@ -36,8 +35,8 @@ typedef struct {
 } sound_t;
 
 extern seq_t seq;                      /* the sequencer (its pattern pointer is the project's) */
-/* render stages (the PERF screen): 909, 303 A, 303 B, FX, MASTER, SEQ */
-enum { PR_909, PR_303A, PR_303B, PR_FX, PR_MST, PR_SEQ, ENG_PROF_N };
+/* render stages (the PERF screen): 303 A, 303 B (on the second core: what the first waited for it), FX, MASTER, SEQ */
+enum { PR_303A, PR_303B, PR_FX, PR_MST, PR_SEQ, ENG_PROF_N };
 extern volatile uint32_t eng_prof[ENG_PROF_N], eng_prof_frames;
 void engine_motion_enable(int on);                          /* off: lanes do not play (the PERF test) */
 void engine_motion_reset(void);                             /* lanes replaced (undo): knobs to their own values */
@@ -50,7 +49,6 @@ int engine_fx_dl_ping(void);                                /* ping-pong on (PIN
 extern volatile uint32_t eng_guard_count;                   /* times it engaged (PERF screen) */
 extern volatile uint8_t eng_step[NTRACKS];   /* playheads for the UI */
 extern volatile uint16_t eng_peak[NPARTS];   /* part meters, Q15, decaying (UI) */
-extern volatile uint8_t eng_hit[NKIT][NDRUM]; /* each drum track's last hit, 255 = full velocity (the UI lets it fall) */
 #define SCOPE_N 256u
 extern int16_t eng_scope[SCOPE_N];     /* the last output samples, for the screen */
 extern volatile uint32_t eng_scope_w;
@@ -71,7 +69,6 @@ void engine_usb_full(int on);          /* 1: engine_render at full level, engine
 void engine_volume(int32_t *out_lr, uint32_t n);   /* ISR, after engine_render (and the USB tap) */
 void engine_apply_sound(const sound_t *s);                  /* queue every value (load, init) */
 void engine_sound_defaults(sound_t *s);                     /* each engine's power-on values */
-void engine_drum(int kit, int voice, float vel);            /* play now (keys) */
 void engine_bass_on(int part, int note, int accent, int slide);
 void engine_bass_off(int part);
 /* motion (seq/motion.h): lanes play into the engine, never into the sound_t mirror */

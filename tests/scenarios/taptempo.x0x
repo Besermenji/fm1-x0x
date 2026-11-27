@@ -3,7 +3,6 @@
 # (The simulator reads the buttons once a block: a tap lands a few ms late, so the tempo is a bound.)
 wait 300
 expect tempo 125
-tapkey b0
 tapkey w0
 tapkey w8
 tap PLAY

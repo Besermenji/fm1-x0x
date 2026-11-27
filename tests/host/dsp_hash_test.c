@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The engines' output bit for bit: bass303 and drum909 rendered over scenarios (notes, accents, slides,
- * idle gaps, swept pots, every drive / shape, lite, odd block sizes, stereo pans, sends), each hashed (FNV-1a over
+/* The engine's output bit for bit: bass303 rendered over scenarios (notes, accents, slides,
+ * idle gaps, swept pots, every drive / shape, lite, odd block sizes), each hashed (FNV-1a over
  * the float bits, signed zeros included) and compared with tests/host/dsp_hash.golden. A speed-up that is meant to
  * change no sample must leave every hash as it was.
  *   dsp_hash_test GOLDEN            compare
@@ -17,7 +17,6 @@
 #include <unistd.h>
 #endif
 #include "bass303.h"
-#include "drum909.h"
 
 #define NB 256
 static uint32_t rng = 0x12345678u;
@@ -157,68 +156,6 @@ static void s303_vol(const char *name)
     result(name, h, 128 * 8 * NB);
 }
 
-/* ---- drums ---- */
-static drum909_t d9;
-static void rand_pots(int voice)
-{
-    int np = drum909_nparams(voice), i;
-    for (i = 0; i < np; i++) {
-        const x0x_param_t *p = drum909_param(voice, i);
-        int val = (int)(rnd() % (unsigned)(p->max + 1));
-        if ((rnd() % 3) == 0)
-            val = p->def;
-        drum909_set(&d9, voice, i, val);
-    }
-}
-
-/* mode: 0 the defaults, 1 random pots, 2 random pots and each voice let ring to its end (sparse hits);
- * stereo: render_st */
-static void sdrum(const char *name, int mode, int stereo, int blk, int seconds)
-{
-    static float dl[NB], dr[NB], rv[NB], dy[NB];
-    uint64_t h = 0xCBF29CE484222325ull;
-    int t = 0, total = 44100 * seconds, next = 0, nv = DR_NUM, v;
-    ins0 = instr_now();
-    rng = 0x2545F491u ^ (uint32_t)(17 + mode * 101 + stereo * 1009 + blk * 7919);
-    drum909_init(&d9);
-    if (mode)
-        for (v = 0; v <= nv; v++)                 /* (nv: the kit) */
-            rand_pots(v);
-    while (t < total) {
-        int n = blksz(blk);
-        if (n > total - t)
-            n = total - t;
-        if (t >= next) {
-            int hits = mode == 2 ? 1 : 1 + (int)(rnd() % 4), k;
-            for (k = 0; k < hits; k++) {
-                float vel = (rnd() % 4) == 0 ? 1.0f : (float)(20 + rnd() % 100) / 127.0f;
-                v = (int)(rnd() % (unsigned)nv);
-                if (mode && (rnd() % 4) == 0)
-                    rand_pots(v);
-                drum909_trigger(&d9, v, vel);
-            }
-            next = t + (mode == 2 ? 44100 * 3 + (int)(rnd() % 44100) : 2646 + (int)(rnd() % 8000));
-        }
-        memset(dl, 0, sizeof dl);
-        memset(dr, 0, sizeof dr);
-        memset(rv, 0, sizeof rv);
-        memset(dy, 0, sizeof dy);
-        if (stereo)
-            drum909_render_st(&d9, dl, dr, rv, dy, n);
-        else
-            drum909_render(&d9, dl, rv, dy, n);
-        h = fnv(h, dl, n);
-        if (stereo)
-            h = fnv(h, dr, n);
-        h = fnv(h, rv, n);
-        h = fnv(h, dy, n);
-        h ^= (uint64_t)drum909_active(&d9);
-        h *= 0x100000001B3ull;
-        t += n;
-    }
-    result(name, h, total);
-}
-
 static void scenarios(void)
 {
     nsc = 0;
@@ -237,12 +174,6 @@ static void scenarios(void)
     s303("303_lite_sqr_rat", 1, BASS303_DRV_RAT, 1, 0, 1, 6);
     s303("303_lite_switch", 0, BASS303_DRV_SOFT, 2, 0, 1, 8);
     s303_vol("303_volume");
-    sdrum("909_default", 0, 0, 0, 10);
-    sdrum("909_pots", 1, 0, 0, 20);
-    sdrum("909_pots_st", 1, 1, 0, 20);
-    sdrum("909_ring_st", 2, 1, 0, 60);
-    sdrum("909_blk1", 1, 1, 1, 4);
-    sdrum("909_blk256", 1, 1, 256, 20);
 }
 
 int main(int argc, char **argv)

@@ -10,18 +10,20 @@
  *     }
  * so a step lands on its exact sample, and engine code never sees time.
  *
- * Three parts, each with its own step counter (lengths and rates may differ):
- * 909, 303 A, 303 B. Each part plays its own
- * pattern (ppat[part]); track t is part t. The 909 part's length defines the bar: cued
- * patterns (or the next one of a chain, or the song's next bar) start when it wraps, and a
- * part whose pattern changed restarts on step 1 while the others keep running.
+ * Two parts, each with its own step counter (lengths and rates may differ):
+ * 303 A, 303 B. Each part plays its own
+ * pattern (ppat[part]); track t is part t. After them a silent track, the bar (TRK_BAR): 16
+ * steps of 1/16, forward, always. It fires first at every step, and its wrap is the bar's end:
+ * cued patterns (or the next one of a chain, or the song's next bar) start then, and a part
+ * whose pattern changed restarts on step 1 while the others keep running. The bar's own
+ * pattern holds the swing and the lanes of the FX and the master.
  *
  * Song: one entry per bar, each part's pattern and the part mutes. song_on plays it (and
  * loops); song_on + song_rec writes the live state (cues, mutes) into it from song_start on.
  *
  * Clock: internal (BPM) or external (24 ppqn MIDI clock, fed with seq_ext_clock()).
  *
- * Swing delays every second 16th (909 shuffle: 0 = straight, 100 = 75 %).
+ * Swing delays every second 16th (0 = straight, 100 = 75 %), the bar's pattern's.
  *
  * Swing must never move a part off the beat, however it is turned while playing. So each step has a
  * grid slot, where it falls with no swing; an odd step plays late by the swing, an even one on its
@@ -50,17 +52,12 @@
 #include "pattern.h"
 
 #define FS 44100u
-#define TRK_DRUM 0                    /* the 909 */
-#define TRK_BASS0 NKIT
-#define NTRACKS (NKIT + NBASS)
-/* mute bits: kit k voice v = k * NDRUM + v; then 303 A, 303 B */
-#define MUTE_BASS0 (NKIT * NDRUM)
+#define TRK_BASS0 0
+#define TRK_BAR NBASS                 /* the bar: silent, 16 steps (see above) */
+#define NTRACKS (NBASS + 1)
 
-/* the mute bits of part p (a drum machine: all its voices) */
-static inline uint32_t seq_part_mask(int p)
-{
-    return p < NKIT ? ((1u << NDRUM) - 1u) << (p * NDRUM) : 1u << (MUTE_BASS0 + p - NKIT);
-}
+/* the mute bit of part p */
+static inline uint32_t seq_part_mask(int p) { return 1u << p; }
 
 #define NSONG 192
 #define SEQ_CH_OFF 0xFFu
@@ -80,7 +77,7 @@ static inline void prob_cond(int k, int *a, int *b)
 }
 #define SONG_REP(b) (((b)->mute >> 5) + 1)    /* a bar plays 1-8 times: mute's bits 5-7 (the parts use 0-2) */
 typedef struct {
-    uint8_t pat[NTRACKS];             /* each part's pattern */
+    uint8_t pat[NTRACKS];             /* each part's pattern, then the bar's */
     uint8_t mute;                     /* bit p = part p muted */
 } song_bar_t;
 typedef struct {
@@ -90,7 +87,6 @@ typedef struct {
 } song_t;
 
 typedef struct {
-    int (*drum)(void *ctx, int kit, int voice, float vel);      /* 0: the hit did not play (its chance) */
     void (*bass_on)(void *ctx, int part, int note, int accent, int slide);
     void (*bass_off)(void *ctx, int part);
     void (*midi)(void *ctx, uint8_t status, uint8_t d1, uint8_t d2);   /* clock / transport / notes out */
@@ -132,16 +128,13 @@ typedef struct {
     volatile uint8_t send_notes;      /* 1 = echo the sequence on MIDI, on each part's channel */
     volatile uint8_t ch[NTRACKS];     /* each part's MIDI channel, 0-15 (in and out); SEQ_CH_OFF = none */
     uint8_t song_rep;                 /* the song bar playing: its passes still to play (SONG_REP) */
-    volatile uint32_t mute;           /* MUTE_* bits */
-    volatile uint32_t vmute;          /* drum tracks muted on their own (bit k * NDRUM + v): kept apart from
-                                       * the part mutes, which the song and HOME set as a whole */
-    volatile uint8_t accent_q7;       /* drum velocity of a non-accented hit, of 127 */
+    volatile uint32_t mute;           /* bit p: part p muted */
     float bpm;                        /* internal tempo (UI writes; read per step) */
     float ext_bpm;                    /* tempo measured from the external clock */
     float ext_bpm_steady;             /* the same over whole beats, moved only past 0.4 %: the effects' (0 = none yet) */
     uint32_t ext_beat;                /* samples in the beat being measured, and its clocks so far */
     uint8_t ext_nbeat;
-    seq_track_t t[NTRACKS];           /* TRK_DRUM, TRK_BASS0.. */
+    seq_track_t t[NTRACKS];           /* TRK_BASS0.., TRK_BAR */
     uint32_t clk_to_next;             /* internal: samples to the next MIDI clock, Q8 */
     uint32_t ext_since;               /* samples since the last external clock (tempo estimate) */
     uint32_t ext_period;              /* smoothed samples per external clock, Q8 */
@@ -160,9 +153,9 @@ void seq_advance(seq_t *s, uint32_t k, const seq_sink_t *o);
 void seq_start(seq_t *s);             /* from step 1 of the current (or cued) pattern */
 void seq_stop(seq_t *s);
 void seq_continue(seq_t *s);
-void seq_sync(seq_t *s);              /* a tap: every part to the 909's nearest quarter, now */
+void seq_sync(seq_t *s);              /* a tap: every part to the bar's nearest quarter, now */
 void seq_ext_clock(seq_t *s);         /* one 24-ppqn tick (USB MIDI 0xF8) */
-void seq_cue(seq_t *s, int pattern);  /* every part, at the end of the bar (now, if stopped) */
+void seq_cue(seq_t *s, int pattern);  /* every part and the bar, at the end of the bar (now, if stopped) */
 void seq_cue_part(seq_t *s, int part, int pattern);
 void seq_chain(seq_t *s, int a, int b);
 int seq_cue_of(const seq_t *s, int part);   /* the part's cued pattern, or -1 */

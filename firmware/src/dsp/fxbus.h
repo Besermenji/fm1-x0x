@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X send FX and master, shared by the drum and bass parts: a send reverb, and a
+/* X0X send FX and master, shared by the parts: a send reverb, and a
  * port of 9W9's (GPL-3.0) tempo-synced delay and master stage:
  *
  *   out = volume * glue( dist( dry + reverb(rev) + delay(dly) ) )
@@ -25,7 +25,7 @@
 #pragma once
 #include <stdint.h>
 #include "x0x_param.h"
-#include "drum909_dsp.h"
+#include "x0x_dsp.h"
 
 /* ROOM's state (fx_room_t). The design and the block format: docs/plans/2026-10-15-room-reverb.md.
  *
@@ -105,11 +105,11 @@ enum { FX_VOLUME, FX_DIST, FX_DRIVE, FX_COMP,
 struct fxbus {
     /* reverb */
     float rv_level;
-    d9_biquad_t rv_hp;
+    dsp_biquad_t rv_hp;
     /* delay */
     float dl_time_ms, dl_fdbk, dl_tone, dl_level, bpm, wear;
     int32_t dl_div, dl_type;
-    d9_biquad_t dl_hp;
+    dsp_biquad_t dl_hp;
     int16_t *dbuf;
     int32_t dlen, w, dl_quiet;
     float dcur, lp, tape_hp;
@@ -120,7 +120,7 @@ struct fxbus {
     /* master */
     float drive, volume, comp;
     int32_t dist_mode;
-    d9_shape_t shape;
+    dsp_shape_t shape;
     float crush_st[2], crush_str[2];
     float comp_env_db, comp_det, c_thr, c_slope, c_makeup, c_drel, c_atk, c_rel;
     uint8_t pots[FX_NPARAMS];

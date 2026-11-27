@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X master section, after the send FX: compressor (with kick-keyed PUMP), resonant
+/* X0X master section, after the send FX: compressor, resonant
  * filter, volume, limiter. See master.c. */
 #pragma once
 #include <stdint.h>
@@ -7,7 +7,7 @@
 
 enum {
     MST_THRESH, MST_RATIO, MST_ATTACK, MST_RELEASE,     /* page COMP */
-    MST_MAKEUP, MST_MIX, MST_PUMP,                      /* page COMP 2 */
+    MST_MAKEUP, MST_MIX,                                /* page COMP 2 */
     MST_MODE, MST_CUTOFF, MST_RESO, MST_LIMIT,          /* page FILTER (+ the limiter switch) */
     MST_COMP1, MST_DJF,                                 /* X0X: one-knob COMP and FILTER (set the pots above) */
     MST_NPARAMS
@@ -24,9 +24,7 @@ typedef struct {
     float g_lin, g_step;              /* makeup x the reduction, linear: set every MST_CR samples, ramped */
     uint8_t cr;                       /* samples to the next control-rate update */
 #define MST_CR 4
-    float pump_db, pump, pump_tgt;    /* PUMP depth; its envelope (dB) and the target it rises to */
-    float a_pump;                     /* PUMP rise: MASTER_PUMP_RISE_MS */
-    uint8_t comp_on;                  /* ratio > 1:1 or PUMP: else bypassed, sample for sample */
+    uint8_t comp_on;                  /* ratio > 1:1: else bypassed, sample for sample */
     float gr_view;                    /* gain reduction for the screen, dB, peak-held */
     /* filter */
     float g, g_t, k;
@@ -52,8 +50,6 @@ int master_nparams(void);
 const x0x_param_t *master_param(int i);
 void master_set(master_t *m, int i, int value);
 int master_get(const master_t *m, int i);
-/* a kick was triggered (vel 0..1): the PUMP's key */
-void master_key(master_t *m, float vel);
 /* in place, mono: compressor, filter, volume (0..1+), limiter */
 void master_process(master_t *m, float *x, int n, float volume);
 /* X0X stereo: the compressor reads both sides' power, the limiter the louder side, and each moves
