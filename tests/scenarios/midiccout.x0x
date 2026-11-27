@@ -1,6 +1,6 @@
 # MIDI CC out (fm1-x0x#15): GLO > CC OUT (OFF, KNOBS, ALL) and MIX MIDI CH, saved with the settings.
 # KNOBS sends what is changed by hand, never what came in; ALL adds what the lanes play. A load, an undo and a
-# redo send every mapped value (the snapshot). An older project, saved without these two, loads them off and 1.
+# redo send every mapped value (the snapshot).
 wait 300
 expect ccoutset 0
 expect mixchset 0
@@ -80,13 +80,21 @@ expect ccouts 130
 expect cc16.19 127
 expect cc16.104 74
 expect cc1.104 -1
-# a project saved before CC OUT and MIX MIDI CH: they load as OFF and 1 (and no snapshot goes out)
-settrunc 32
+# CC OUT back to OFF and MIX MIDI CH to 1, saved: no snapshot goes out at power-on
+tap GLO
+turn SELECT 7
+turn ALGO -2
+turn SELECT 1
+turn ALGO -15
+tap GLO
+tap HOME
+tap SAVE
+wait 1500
 midiclear
 reboot
 wait 600
 expect ccoutset 0
-expect mixchset 0
+expect mixchset 1
 expect ccouts 0
 midi B0 13 20
 wait 50

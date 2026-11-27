@@ -279,8 +279,8 @@ void engine_sound_defaults(sound_t *s)
         s->v[T_303][v][BASS303_RESO] = 100;
         s->v[T_303][v][BASS303_ENVMOD] = 85;
         s->v[T_303][v][BASS303_ACCENT] = 100;
-        s->v[T_303][v][BASS303_VOLUME] = 110;           /* (before the drive's rescaling: Volume 127, */
-        s->v[T_303][v][BASS303_DRIVE] = 110;            /* Drive 45; bass303_pre_rescale) */
+        s->v[T_303][v][BASS303_VOLUME] = 110;
+        s->v[T_303][v][BASS303_DRIVE] = 110;
         s->v[T_303][v][BASS303_DRVTYPE] = 2;
         s->v[T_MIX][PART_303A + v][MX_LEVEL] = 74;   /* the RAT makes it dense: -5 dB (square law) */
         s->v[T_MIX][PART_303A + v][MX_DLY] = v ? 60 : 80;
@@ -299,18 +299,6 @@ void engine_sound_defaults(sound_t *s)
     s->v[T_MST][0][MST_PUMP] = 21;                   /* 4 dB of 909-keyed pump */
     s->v[T_MST][0][MST_COMP1] = 95;                  /* the one-knob COMP's nearest to the squash above */
     s->v[T_FX][1][0] = (uint8_t)(16 + s->v[T_FX][0][FX_DL_WEAR] * 111 / 127);   /* TAPE (ui.c R_TAPE): on, its wear */
-}
-
-void engine_sound_centre_drum_pans(sound_t *s)
-{
-    int t, v;
-    for (t = T_909; t <= T_808; t++)
-        for (v = 0; v < NDRUM && v < NVOICES_MAX; v++) {
-            int i = engine_nparams(t, v) - 1;           /* PAN is every voice's last pot */
-            const x0x_param_t *p = engine_param(t, v, i);
-            if (p && p->def == 64 && p->max == 127)
-                s->v[t][v][i] = 64;
-        }
 }
 
 void engine_apply_sound(const sound_t *s)

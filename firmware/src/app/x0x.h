@@ -15,17 +15,8 @@
 #ifndef X0X_VERSION                     /* a release build passes its own (tools/build.py --release) */
 #define X0X_VERSION "DEV"
 #endif
-#define PROJ_MAGIC 0x50305830u           /* "0X0P" */
+#define PROJ_MAGIC 0x50305832u           /* "2X0P" */
 #define PROJ_FORMAT 1u
-#define PROJ_STEREO 2u
-#define PROJ_SND_REV 7u                  /* 1: the 909 SD has a DECAY pot (index 3; LEVEL.. moved up one);
-                                          * 2: the master's one-knob COMP and FILTER, the delay's TAPE;
-                                          * 3: the 909 BD has sends (REV, DLY at 8, 9; PAN moved to 10);
-                                          * 4: the 808 BD too (REV, DLY at 7, 8; PAN moved to 9);
-                                          * 5: the break's FILTER (pot 2, 64 = off; was unused, 0);
-                                          * 6: PING WIDTH (FX_DL_WIDTH; was unused, 0) replaces
-                                          *    PING-PONG's switch (FX_DL_PING): on = 127, off = 0;
-                                          * 7: the 303's drive rescaled (its DRIVE and VOLUME pots) */
 
 typedef struct {
     uint32_t magic, format;
@@ -33,21 +24,16 @@ typedef struct {
     uint16_t bpm_x10;
     uint8_t accent_q7, keysound;         /* black drum keys sound: 0 = only when stopped or recording, 1 = always */
     uint8_t autosave_off;                /* 0: save by itself while stopped and idle (ui.c autosave) */
-    uint8_t rsv_bright;                  /* was the screen's brightness (removed: always full); unused */
-    uint8_t stereo;                      /* the pans the sound has: 0 none (saved mono), 1 the parts', 2 the
-                                          * drum voices' too (PROJ_STEREO); a load centres what is missing */
-    uint8_t snd_rev;                     /* the sound's layout (PROJ_SND_REV): 0 = before the 909 SD's DECAY */
-    uint8_t midi_ch[5];                  /* each part's MIDI channel (in and out): 0 = its default (an older
-                                          * project), 1-16, 17 = OFF */
+    uint8_t midi_ch[5];                  /* each part's MIDI channel (in and out): 0 = its default, 1-16,
+                                          * 17 = OFF */
     uint8_t out_loud;                    /* 1: the output 6 dB hotter (the codec's full scale) */
     uint8_t usb_full;                    /* 1: USB audio at full level, the MASTER knob for the FM-1's own outputs */
     uint8_t one_core;                    /* 1: the second core stays off (GLO > 2ND CORE, or after it crashed
-                                          * beside it); applies at the next power-on. Older projects: 0, two */
-    uint8_t cc_out;                      /* CC OUT: 0 OFF, 1 KNOBS, 2 ALL (CC_OUT_*). Older projects: 0, off */
+                                          * beside it); applies at the next power-on */
+    uint8_t cc_out;                      /* CC OUT: 0 OFF, 1 KNOBS, 2 ALL (CC_OUT_*) */
     uint8_t mix_ch;                      /* MIX MIDI CH: 0 = its default (1), 1-16, 17 = OFF */
     uint8_t pc_ch;                       /* PC IN CH: 0 = OFF, 1-16 (the Program Changes followed through
-                                          * the PC MAP). It sits in what was the struct's padding, so the
-                                          * settings keep their size and older ones load it as 0, OFF */
+                                          * the PC MAP) */
 } settings_t;
 
 /* the song and the motion lanes: one blob, split across OBJ_SONG and OBJ_MOTION */
@@ -63,8 +49,7 @@ typedef struct {
     pattern_t pat[NPAT];
     arrange_t arr;
     uint8_t pc_map[NPC];                 /* PC MAP: what PC n plays, 0 = nothing ("-"), 1-32 = that pattern. Saved
-                                          * after the packed stream, outside it, so older firmware still loads the
-                                          * project (project.c) */
+                                          * after the packed stream, outside it, with its own CRC (project.c) */
 } project_t;
 
 extern project_t proj;

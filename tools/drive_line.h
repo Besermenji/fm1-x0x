@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The acid line the 303 drive's tools and test play: tools/drive_render.c (which
- * tools/fit_drive_migration.py and tools/measure_drive_makeup.py run) and
- * tests/host/bass303_drive_test.c. 16 steps, played 64 times a 16th at 120 BPM (8 s), on one of
+ * tools/measure_drive_makeup.py runs) and tests/host/bass303_drive_test.c. 16 steps, played 64 times a 16th at 120 BPM (8 s), on one of
  * DRIVE_PATCHES; levels are measured from step 16 (DRIVE_LINE_SEG0), past the first bar's
  * settling. The drive's makeup tables were measured on patch 0. Include after bass303.h. */
 #ifndef DRIVE_LINE_H

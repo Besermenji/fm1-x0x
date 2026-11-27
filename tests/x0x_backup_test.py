@@ -194,7 +194,7 @@ open(path + ".bad", "wb").write(bad)
 dev = FakeX0X(other)
 ok(B.main(["restore", path + ".bad", "--yes"], backend=dev, out=io.StringIO()) == 2 and dev.req is None,
    "a damaged file: refused here (exit 2), nothing sent")
-for what, magic, ver, want in (("another version (2)", b"X0XB", 2, "another version"),
+for what, magic, ver, want in (("another version (2)", B.MAGIC, 2, "another version"),
                                ("Polly's backup", b"PLYB", 2, "Polly")):
     o = bytearray(img)                            # its CRCs right
     o[0:4] = magic

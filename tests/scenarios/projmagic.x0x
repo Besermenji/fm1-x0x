@@ -1,0 +1,30 @@
+# A saved project whose settings don't carry PROJ_MAGIC is another format's: nothing of it loads, and the
+# defaults stand. The next save is a project of this format again.
+wait 300
+tapkey b0
+tapkey w0
+tapkey w4
+press HOME
+turn SELECT -5
+release HOME
+param 6 0 6 99
+expect tempo 120
+expect hit0.0.4 1
+magic 12345678
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect tempo 125
+expect hit0.0.0 0
+expect hit0.0.4 0
+expect sound6.0.6 21
+# edited and saved: it loads
+tapkey b0
+tapkey w2
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect hit0.0.2 1
+expect hit0.0.4 0

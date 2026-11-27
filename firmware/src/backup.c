@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Backup and restore of the project over USB (tools/x0x_backup.py, web/backup/index.html), after Polly's
  * (fm1-polly firmware/src/backup.c). The project is storage.c's OBJ_SET, OBJ_SOUND and the packed stream OBJ_PAT0,
- * OBJ_PAT1, OBJ_SONG, OBJ_MOTION (project.c), each as stored, its format word first, so a backup of a project an
- * older X0X saved loads as project.c loads it. Not the panel's calibration (OBJ_PANEL: it belongs to the unit), not
+ * OBJ_PAT1, OBJ_SONG, OBJ_MOTION (project.c), each as stored, its format word first, and loads as project.c loads
+ * it. Not the panel's calibration (OBJ_PANEL: it belongs to the unit), not
  * the break loops in the sample slots (re-load them from their WAVs). Over the update's SysEx framing (ota.c:
  * F0 pack7(00 59 cmd len24 body ~sum(body)) F7); cmds 0x41..0x43 (ota.c has 0x11 and 0x30; editor.c its own
  * header, F0 7D 46 4C).
  *
  * The image (the backup file, .x0b, little-endian):
- *   head  "X0XB", u16 version 1, u16 count 6, u32 flags (bit 0: changes not yet saved left out: taken while
+ *   head  "2X0B", u16 version 1, u16 count 6, u32 flags (bit 0: changes not yet saved left out: taken while
  *         playing, or their save failed), u32 CRC-32 of the 12 bytes before
  *   6 records, in object order (0 1 2 3 5 6): u16 object id, u16 length, u32 CRC-32 of the payload, the payload
  *         (length 0: the object absent; a restore makes it absent)
@@ -16,7 +16,7 @@
  * (CRC-32: zlib's, as storage.c's st_crc32.) Another firmware's backup (Polly's "PLYB"), another version or count:
  * refused (RS_E_HEAD) before anything is written.
  *
- * Backup (cmd 0x42 from the host, body "X0XB"): the device streams the image from its main loop, one frame at a
+ * Backup (cmd 0x42 from the host, body "2X0B"): the device streams the image from its main loop, one frame at a
  * time (cmd 0x42, body: u32 offset + up to BU_CHUNK bytes; 161 wire bytes, 54 packets: it fits the SysEx TX ring
  * whole, so a frame never waits and the notes between frames go out as ever), then cmd 0x43 (u32 length, u32 CRC-32
  * of the whole image, u8 status, u8 flags). It plays on meanwhile (only reads of the flash). Stopped, what is not
@@ -67,7 +67,7 @@
 #define RS_OK_ADDR 0xC0000000u
 #define RS_ASK_ADDR 0xC1000000u
 #define RS_FAIL_ADDR 0xCF000000u
-#define BU_MAGIC 0x42583058u                          /* "X0XB" */
+#define BU_MAGIC 0x42305832u                          /* "2X0B" */
 #define BU_VERSION 1u
 #define BU_NOBJ 6u                                    /* the settings, the sound, the packed stream's four */
 #define BU_HEAD 16u

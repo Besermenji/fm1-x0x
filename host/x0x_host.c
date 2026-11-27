@@ -26,14 +26,13 @@
  *   expect WHAT VALUE            check state (playing, pattern, cue, view-part, pcmapN, ...): exit 1 on mismatch;
  *                                VALUE "<N" / ">N" is a bound
  *   reboot                       save nothing; re-run boot from the simulated flash (persistence test)
- *   sndrev N                     mark the project's sound as revision N (a save then loads through
- *                                the migrations after N, as one saved by that firmware would)
+ *   magic HEX                    the project's magic from here on (a save then writes it: a project of
+ *                                another format)
  *   lane T V I S VALUE           set step S of the motion lane on sound pot T V I (in the part's
  *                                current pattern) to VALUE, making the lane if need be
  *   lanefill T V I A B           every step of that lane: A on the even ones, B on the odd
  *   midiclear                    forget the CCs sent (expect ccCH.N, ccouts, ccblockmax, notedrops)
  *   midirate N                   the computer takes N MIDI packets a second (0: as fast as they come)
- *   settrunc N                   the saved settings cut to N bytes (as an older firmware saved them)
  *   pctdamage                    a byte of the saved PC map changed (it follows the packed stream: its CRC fails)
  *   snapline B                   remember 303 B's line on the pattern shown (expect linechgB: 1 = it changed since)
  *   projimg FILE                 a project as the FM-1 holds it in RAM (fm1_debug peek of proj): saved
@@ -787,7 +786,7 @@ static int sim_backup(const char *path)
     int i;
     if (!seq.playing)
         ui_flush();
-    memcpy(sim_img, "X0XB", 4);
+    memcpy(sim_img, "2X0B", 4);
     sim_img[4] = 1, sim_img[5] = 0, sim_img[6] = 6, sim_img[7] = 0;
     sim_wr32(sim_img + 8, (uint32_t)ui_dirty());
     sim_wr32(sim_img + 12, sim_crc32(0, sim_img, 12));
@@ -818,7 +817,7 @@ static int sim_restore(const char *path)
     fclose(f);
     if (seq.playing || seq.req_stop)
         return 10;                                /* STOP FIRST */
-    if (n < 16 + 6 * 8 + 4 || memcmp(sim_img, "X0XB", 4) || sim_img[4] != 1 || sim_img[5] || sim_img[6] != 6 ||
+    if (n < 16 + 6 * 8 + 4 || memcmp(sim_img, "2X0B", 4) || sim_img[4] != 1 || sim_img[5] || sim_img[6] != 6 ||
         sim_img[7] || sim_rd32(sim_img + 12) != sim_crc32(0, sim_img, 12))
         return 3;
     for (i = 0; i < 6; i++) {                     /* all checked before anything changes */
@@ -975,9 +974,6 @@ static int expect(const char *what, const char *val)
         got = pc_sel;
     else if (!strcmp(what, "pbank"))               /* HOME's bank of patterns: 0 = 1-16, 1 = 17-32 */
         got = ui.pbank;
-    else if (!strcmp(what, "rawlen"))              /* the saved stream's raw length (its header, OBJ_PAT0 + 4) */
-        got = store_len[OBJ_PAT0] >= 8 ? (int)(store[OBJ_PAT0][4] | store[OBJ_PAT0][5] << 8 |
-                                               store[OBJ_PAT0][6] << 16 | (uint32_t)store[OBJ_PAT0][7] << 24) : -1;
     else if (!strcmp(what, "store_writes"))
         got = (int)store_writes;
     else if (!strcmp(what, "peak_db_max")) {
@@ -1198,10 +1194,6 @@ int main(int argc, char **argv)
             cc_last_clear();
         } else if (!strcmp(cmd, "midirate")) {
             midi_rate = (uint32_t)atoi(a);
-        } else if (!strcmp(cmd, "settrunc")) {        /* the saved settings cut to N bytes: as a firmware before
-                                                       * the last ones were added saved them */
-            if (store_len[OBJ_SET] > atoi(a))
-                store_len[OBJ_SET] = atoi(a);
         } else if (!strcmp(cmd, "pctdamage")) {       /* a byte of the saved PC map (after the packed stream) changed */
             static const uint8_t SO[] = {OBJ_PAT0, OBJ_PAT1, OBJ_SONG, OBJ_MOTION};
             uint32_t at = (uint32_t)(store[OBJ_PAT0][12] | store[OBJ_PAT0][13] << 8 | store[OBJ_PAT0][14] << 16) + 4u + 5u;
@@ -1259,27 +1251,6 @@ int main(int argc, char **argv)
             project_save();
             memset(&proj, 0, sizeof proj);
             boot();
-        } else if (!strcmp(cmd, "storedump") || !strcmp(cmd, "storeload")) {   /* the simulated flash, whole */
-            FILE *f;
-            int o, ld = cmd[5] == 'l';
-            if (!(f = fopen(a, ld ? "rb" : "wb"))) {
-                fprintf(stderr, "%s: cannot open %s\n", cmd, a);
-                return 1;
-            }
-            for (o = 0; o < OBJ_NOBJ; o++) {
-                int32_t n = store_len[o];
-                if (ld ? fread(&n, 4, 1, f) != 1 || fread(store[o], 1, PLAT_STORE_MAX, f) != PLAT_STORE_MAX
-                       : fwrite(&n, 4, 1, f) != 1 || fwrite(store[o], 1, PLAT_STORE_MAX, f) != PLAT_STORE_MAX) {
-                    fprintf(stderr, "%s: %s is short\n", cmd, a);
-                    return 1;
-                }
-                store_len[o] = n;
-            }
-            fclose(f);
-            if (ld) {                                    /* boot on it */
-                memset(&proj, 0, sizeof proj);
-                boot();
-            }
         } else if (!strcmp(cmd, "noise")) {             /* noise SEED: every step and lane random (no room to save) */
             uint32_t r = (uint32_t)atoi(a) | 1u, i;
             uint8_t *raw = (uint8_t *)proj.pat;
@@ -1321,8 +1292,8 @@ int main(int argc, char **argv)
             memcpy(pat_snap, proj.pat, sizeof pat_snap);
         } else if (!strcmp(cmd, "fakecrash")) {
             host_crash = 1;
-        } else if (!strcmp(cmd, "sndrev")) {           /* sndrev N: the project's sound as revision N (saved so) */
-            proj.set.snd_rev = (uint8_t)atoi(a);
+        } else if (!strcmp(cmd, "magic")) {            /* magic HEX: the project's magic (saved so) */
+            proj.set.magic = (uint32_t)strtoul(a, 0, 16);
         } else if (!strcmp(cmd, "lane")) {             /* lane T V I S VALUE: one step of a lane, as recorded */
             int t = atoi(a), v = atoi(b), i = atoi(c), st = atoi(line_d), val = atoi(line_e), part, k = -1;
             if (line_e[0] && st >= 0 && st < NSTEPS) {

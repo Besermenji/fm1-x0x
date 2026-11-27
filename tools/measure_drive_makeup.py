@@ -19,9 +19,8 @@ dB between them: these are the points the committed tables were measured at, so 
 unchanged it prints them as they are. With --every-value it measures all 127 (within 0.05 dB of the
 interpolated tables, but every entry moves, and so do the dsp_hash scenarios that run the drive).
 
-After pasting new tables: tests/host/bass303_drive_test.c checks them (on the acid patch), the RAT
-migration needs refitting (tools/fit_drive_migration.py; Soft's migration follows the table by
-itself), and the driven dsp_hash scenarios need re-recording (dsp_hash_test GOLDEN --write).
+After pasting new tables: tests/host/bass303_drive_test.c checks them (on the acid patch), and the
+driven dsp_hash scenarios need re-recording (dsp_hash_test GOLDEN --write).
 
 Needs numpy and scipy (pip3 install numpy scipy) and a host C compiler ($CC, default cc)."""
 import argparse
@@ -34,7 +33,7 @@ from pathlib import Path
 
 try:
     import numpy as np
-    from fit_drive_migration import kweight, patch_names
+    from scipy.signal import lfilter
 except ImportError:
     sys.exit("measure_drive_makeup.py needs numpy and scipy: pip3 install numpy scipy")
 
@@ -42,6 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "firmware/src/dsp/bass303.c"
 EXE = ROOT / "build/host/drive_render_makeup"
 SOFT, RAT = 1, 2
+FS = 44100
 POINTS = {
     SOFT: [0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127],
     RAT: [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 28, 32, 33, 36, 40, 48, 56, 64, 72, 80, 88, 96, 104,
@@ -55,6 +55,25 @@ def build():
     inc = [f"-I{ROOT}/firmware/src", f"-I{ROOT}/firmware/src/dsp", f"-I{ROOT}/build/gen"]
     subprocess.run([cc, "-O2", "-ffp-contract=off", "-w", "-DX0X_HOST"] + inc + ["-o", str(EXE),
                     str(ROOT / "tools/drive_render.c"), str(SRC), "-lm"], check=True)
+
+
+def kweight(x):
+    """Filter x with the ITU-R BS.1770 K-weighting: a high shelf (+4 dB, 1682 Hz), then a 38 Hz
+    highpass."""
+    a_ = 10 ** (4 / 40); w = 2 * np.pi * 1681.97 / FS; c = np.cos(w)
+    al = np.sin(w) / 2 * np.sqrt((a_ + 1 / a_) * (1 / 0.7072 - 1) + 2)
+    b = [a_ * ((a_ + 1) + (a_ - 1) * c + 2 * np.sqrt(a_) * al), -2 * a_ * ((a_ - 1) + (a_ + 1) * c),
+         a_ * ((a_ + 1) + (a_ - 1) * c - 2 * np.sqrt(a_) * al)]
+    a = [(a_ + 1) - (a_ - 1) * c + 2 * np.sqrt(a_) * al, 2 * ((a_ - 1) - (a_ + 1) * c),
+         (a_ + 1) - (a_ - 1) * c - 2 * np.sqrt(a_) * al]
+    y = lfilter(b, a, x)
+    w = 2 * np.pi * 38.13 / FS; c = np.cos(w); al = np.sin(w) / (2 * 0.5003)
+    return lfilter([(1 + c) / 2, -(1 + c), (1 + c) / 2], [1 + al, -2 * c, 1 - al], y)
+
+
+def patch_names(exe):
+    """Return the names of drive_render's patches (tools/drive_line.h's DRIVE_PATCHES), in order."""
+    return subprocess.run([str(exe), "patches"], capture_output=True, check=True, text=True).stdout.split()
 
 
 def firmware_tables():

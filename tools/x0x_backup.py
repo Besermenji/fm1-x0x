@@ -13,8 +13,7 @@ are left out then: stop first to have them).
 
 A restore replaces the project. X0X must be stopped ("STOP FIRST" otherwise). It receives the whole backup and
 checks it (every part's CRC-32, the whole file's) before anything changes, then asks on its screen: RESTORE FROM
-USB? SEL yes, HOME no. A cut cable, a damaged file or HOME changes nothing (firmware/src/backup.c). A backup of a
-project an older X0X saved loads as that project would at power-on.
+USB? SEL yes, HOME no. A cut cable, a damaged file or HOME changes nothing (firmware/src/backup.c).
 
 Needs mido with python-rtmidi (as tools/fm1_install.py). Exit codes: 0 done, 1 cancelled or failed, 2 bad arguments
 or file, 3 FM-1 not found, 4 connection lost or the FM-1 stopped answering, 5 playing (stop it first), 6 not X0X.
@@ -32,7 +31,7 @@ import fm1_install as I  # noqa: E402
 
 RS_REQ, BU_REQ, BU_END = 0x41, 0x42, 0x43
 OK_ADDR, ASK_ADDR, FAIL_ADDR = 0xC0000000, 0xC1000000, 0xCF000000
-MAGIC, VERSION, NOBJ, HEAD, REC, PAYLOAD_MAX = b"X0XB", 1, 6, 16, 8, 3840
+MAGIC, VERSION, NOBJ, HEAD, REC, PAYLOAD_MAX = b"2X0B", 1, 6, 16, 8, 3840
 OBJ_IDS = [0, 1, 2, 3, 5, 6]                      # firmware/src/app/plat.h: OBJ_SET, OBJ_SOUND, OBJ_PAT0, OBJ_PAT1,
                                                   # OBJ_SONG, OBJ_MOTION (not OBJ_PANEL, 4)
 PLAYING, DECLINED = 10, 11
