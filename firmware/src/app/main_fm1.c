@@ -432,8 +432,7 @@ static void fm1_main(void)
     led_pos_init();
     plat_perf_init();
     engine_init(proj.pat, &proj.arr.song, proj.arr.lane, &proj.sound);
-    if (project_load() != 0)
-        project_defaults();                         /* nothing saved yet (or another format) */
+    project_load();                                 /* what does not load (none saved yet) is at its defaults */
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     project_apply_io();                             /* clock and notes out, the MIDI channels, the output */

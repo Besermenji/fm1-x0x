@@ -13,8 +13,11 @@
  * The PC map follows the packed stream, outside it (PCT_*: a tag, the map, its CRC): a damaged map loads
  * empty and leaves the project as it is.
  *
- * Every object carries its format number, and the settings carry PROJ_MAGIC: without it (none saved, or
- * another firmware's project) nothing else is read, and the defaults stand. */
+ * Every object carries a format number, and the settings carry PROJ_MAGIC: without it (none saved, or
+ * another firmware's project) nothing else is read, and the defaults stand. The settings have their own
+ * number, SET_FORMAT, apart from the sound's and the stream's DATA_FORMAT: when only those do not load
+ * (a new layout, or damage), the settings and the PC map are kept. For the map, the stream's 16-byte header,
+ * its objects' order and their 4-byte format words stay as they are. */
 #include "x0x.h"
 #include "lz.c"
 
@@ -38,7 +41,7 @@ void project_defaults(void)
 {
     int i;
     proj.set.magic = PROJ_MAGIC;
-    proj.set.format = PROJ_FORMAT;
+    proj.set.format = SET_FORMAT;
     proj.set.palette = 1;                /* amber */
     proj.set.keyled = 1;
     proj.set.keysound = 0;
@@ -110,11 +113,11 @@ static int save_buf(uint32_t obj, uint32_t n)
     return rc;
 }
 
-static int load_obj(uint32_t obj, void *dst, uint32_t len)
+static int load_obj(uint32_t obj, uint32_t format, void *dst, uint32_t len)
 {
     int n = plat_store_load(obj, io_buf, sizeof io_buf);
     uint32_t i;
-    if (n < 0 || (uint32_t)n != len + 4u || get32(io_buf) != PROJ_FORMAT)
+    if (n < 0 || (uint32_t)n != len + 4u || get32(io_buf) != format)
         return -1;
     for (i = 0; i < len; i++)
         ((uint8_t *)dst)[i] = io_buf[4u + i];
@@ -123,12 +126,12 @@ static int load_obj(uint32_t obj, void *dst, uint32_t len)
     return 0;
 }
 
-static int save_obj(uint32_t obj, const void *src, uint32_t len)
+static int save_obj(uint32_t obj, uint32_t format, const void *src, uint32_t len)
 {
     uint32_t i;
     if (len + 4u > sizeof io_buf)
         return -1;
-    put32(io_buf, PROJ_FORMAT);
+    put32(io_buf, format);
     for (i = 0; i < len; i++)
         io_buf[4u + i] = ((const uint8_t *)src)[i];
     return save_buf(obj, len + 4u);
@@ -159,7 +162,7 @@ static int st_flush(st_out_t *o)
     int rc = save_buf(STREAM_OBJ[o->k], o->fill);
     o->k++;
     o->fill = 4u;
-    put32(io_buf, PROJ_FORMAT);
+    put32(io_buf, DATA_FORMAT);
     return rc;
 }
 
@@ -202,7 +205,7 @@ static int save_stream(void)
     o.measure = 0;
     o.total = 0;
     o.fill = STREAM_HDR;
-    put32(io_buf, PROJ_FORMAT);
+    put32(io_buf, DATA_FORMAT);
     put32(io_buf + 4, RAW_LEN);
     put32(io_buf + 8, crc);
     put32(io_buf + 12, packed_len);
@@ -235,7 +238,7 @@ static int st_get(void *ctx)
         if (++s->k >= NSTREAM)
             return -1;
         s->n = stream_obj_load(s->k, s->prev);
-        if (s->n < 4 || get32(io_buf) != PROJ_FORMAT)
+        if (s->n < 4 || get32(io_buf) != DATA_FORMAT)
             return -1;
         stored_known[STREAM_OBJ[s->k]] = !((s->prev >> s->k) & 1u);   /* a previous copy: written again next save */
         stored_hash[STREAM_OBJ[s->k]] = hash_of(io_buf, (uint32_t)s->n);
@@ -243,6 +246,15 @@ static int st_get(void *ctx)
     }
     s->left--;
     return io_buf[s->pos++];
+}
+
+/* the PC map from its PCT_LEN bytes, if their tag and CRC check out */
+static void pct_take(const uint8_t *pct)
+{
+    uint32_t i;
+    if (get32(pct) == PCT_MAGIC && get32(pct + 4u + NPC) == crc32_of(pct + 4u, NPC))
+        for (i = 0; i < NPC; i++)
+            proj.pc_map[i] = pct[4u + i] <= NPAT ? pct[4u + i] : 0;
 }
 
 /* 0 = loaded; -1 = not there or not good (proj's patterns and arrangement then hold garbage) */
@@ -266,12 +278,36 @@ static int load_stream(int n, uint32_t prev)
         s.left = PCT_LEN;
         for (i = 0; i < PCT_LEN && (b = st_get(&s)) >= 0; i++)
             pct[i] = (uint8_t)b;
-        if (b >= 0 && get32(pct) == PCT_MAGIC && get32(pct + 4u + NPC) == crc32_of(pct + 4u, NPC))
-            for (i = 0; i < NPC; i++)
-                proj.pc_map[i] = pct[4u + i] <= NPAT ? pct[4u + i] : 0;
+        if (b >= 0)
+            pct_take(pct);
     }
     packed_len = plen;
     return 0;
+}
+
+/* the stream does not load: the PC map all the same, from the newest copy. It lies past the packed bytes the
+ * header counts; neither those nor the format words are looked at */
+static void pc_map_salvage(void)
+{
+    uint8_t pct[PCT_LEN];
+    uint32_t skip = 0, got = 0;
+    int k;
+    for (k = 0; k < NSTREAM && got < PCT_LEN; k++) {
+        int n = stream_obj_load(k, 0);
+        uint32_t pos = k ? 4u : STREAM_HDR;
+        if (n < (int)pos)
+            return;
+        if (!k && (skip = get32(io_buf + 12)) > NSTREAM * PLAT_STORE_MAX)
+            return;
+        if (skip >= (uint32_t)n - pos) {
+            skip -= (uint32_t)n - pos;
+            continue;
+        }
+        for (pos += skip, skip = 0; pos < (uint32_t)n && got < PCT_LEN; pos++)
+            pct[got++] = io_buf[pos];
+    }
+    if (got == PCT_LEN)
+        pct_take(pct);
 }
 
 static void patterns_defaults(void)
@@ -293,7 +329,7 @@ void project_flash_changed(void)
 /* a stream object 0 (n bytes in io_buf) of this format, loaded: 0 */
 static int stream_try(int n, uint32_t prev)
 {
-    return n >= 4 && get32(io_buf) == PROJ_FORMAT ? load_stream(n, prev) : -1;
+    return n >= 4 && get32(io_buf) == DATA_FORMAT ? load_stream(n, prev) : -1;
 }
 
 /* each object is read straight into its place in proj: a load copies only a valid payload */
@@ -303,10 +339,10 @@ int project_load(void)
     settings_t set;
     project_defaults();
     packed_len = 0;
-    if (load_obj(OBJ_SET, &set, sizeof set) || set.magic != PROJ_MAGIC)
+    if (load_obj(OBJ_SET, SET_FORMAT, &set, sizeof set) || set.magic != PROJ_MAGIC)
         return -1;                                    /* none, or not this format's: nothing else is read */
     proj.set = set;
-    if (load_obj(OBJ_SOUND, &proj.sound, sizeof proj.sound))
+    if (load_obj(OBJ_SOUND, DATA_FORMAT, &proj.sound, sizeof proj.sound))
         bad = 1;
     if (stream_try(plat_store_load(OBJ_PAT0, io_buf, sizeof io_buf), 0)) {
         uint32_t prev = 0;                            /* torn (a power cut mid-save) or broken: the previous */
@@ -320,6 +356,7 @@ int project_load(void)
         if (!ok) {                                    /* nothing checks out: the defaults, not garbage */
             patterns_defaults();
             arrange_defaults();
+            pc_map_salvage();
             bad = 1;
         }
     }
@@ -364,11 +401,11 @@ int project_save(void)
     proj.set.bpm_x10 = (uint16_t)(seq.bpm * 10.0f + 0.5f);
     proj.set.clk_out = seq.send_clock;
     proj.set.notes_out = seq.send_notes;
-    if (save_obj(OBJ_SET, &proj.set, sizeof proj.set))
+    if (save_obj(OBJ_SET, SET_FORMAT, &proj.set, sizeof proj.set))
         return -1;
-    if (save_obj(OBJ_SOUND, &proj.sound, sizeof proj.sound))
+    if (save_obj(OBJ_SOUND, DATA_FORMAT, &proj.sound, sizeof proj.sound))
         return -2;
     return save_stream();
 }
 
-int project_save_settings(void) { return save_obj(OBJ_SET, &proj.set, sizeof proj.set); }
+int project_save_settings(void) { return save_obj(OBJ_SET, SET_FORMAT, &proj.set, sizeof proj.set); }

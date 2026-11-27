@@ -15,7 +15,8 @@
 #define X0X_VERSION "DEV"
 #endif
 #define PROJ_MAGIC 0x50305832u           /* "2X0P" */
-#define PROJ_FORMAT 1u
+#define SET_FORMAT 1u                    /* the settings' object: stays 1 (a new setting takes a reserved byte) */
+#define DATA_FORMAT 1u                   /* the sound's and the stream's objects: raised when their layout changes */
 
 typedef struct {
     uint32_t magic, format;
@@ -57,7 +58,7 @@ typedef struct {
 extern project_t proj;
 
 void project_defaults(void);
-int project_load(void);                  /* 0 = loaded; else defaults are in place */
+int project_load(void);                  /* 0 = all of it loaded; else what did not load is at its defaults */
 int project_save(void);                  /* 0 = saved and verified; -7 = too much to fit (nothing written) */
 int project_save_settings(void);         /* the settings alone (proj.set as it is): 0 = saved */
 void project_apply_io(void);             /* the settings into the sequencer and the engine: MIDI, the output */

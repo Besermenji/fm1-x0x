@@ -506,8 +506,7 @@ static double now_ns(void)
 static void boot(void)
 {
     engine_init(proj.pat, &proj.arr.song, proj.arr.lane, &proj.sound);
-    if (project_load() != 0)
-        project_defaults();
+    project_load();
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     project_apply_io();                             /* clock and notes out, the MIDI channels, the output */
@@ -809,6 +808,10 @@ static int expect(const char *what, const char *val)
         got = proj.set.cc_out;
     else if (!strcmp(what, "mixchset"))            /* MIX MIDI CH as saved: 0 the default (1), 1-16, 17 OFF */
         got = proj.set.mix_ch;
+    else if (!strcmp(what, "clkoutset"))           /* CLOCK OUT as saved */
+        got = proj.set.clk_out;
+    else if (!strcmp(what, "midichset"))           /* 303 A's MIDI channel as saved: 0 the default, 1-16, 17 OFF */
+        got = proj.set.midi_ch[0];
     else if (!strcmp(what, "pcch"))                /* PC IN CH as saved: 0 OFF, 1-16 */
         got = proj.set.pc_ch;
     else if (!strcmp(what, "pcmapped"))            /* PCs the map gives a pattern */
@@ -1021,6 +1024,14 @@ int main(int argc, char **argv)
                 }
                 at -= n;
             }
+        } else if (!strcmp(cmd, "dataformat")) {      /* dataformat N: the saved sound and stream, both copies, as
+                                                       * a firmware with another DATA_FORMAT would leave them */
+            static const uint8_t DO[] = {OBJ_SOUND, OBJ_PAT0, OBJ_PAT1, OBJ_SONG, OBJ_MOTION};
+            int k;
+            for (k = 0; k < 5; k++)
+                store[DO[k]][0] = store_prev[DO[k]][0] = (uint8_t)atoi(a);
+        } else if (!strcmp(cmd, "soundcut")) {        /* the saved sound a byte short */
+            store_len[OBJ_SOUND]--;
         } else if (!strcmp(cmd, "midi")) {
             uint32_t s = (uint32_t)strtoul(a, 0, 16), d1 = (uint32_t)strtoul(b, 0, 16), d2 = (uint32_t)strtoul(c, 0, 16);
             uint32_t cin = s >= 0xF0 ? 0x0F : s >> 4;

@@ -4391,8 +4391,7 @@ void ui_redraw(void)
 void app_restored(void)
 {
     project_flash_changed();
-    if (project_load() != 0)
-        project_defaults();                      /* (as at power-on: a project that does not load whole) */
+    project_load();                              /* (as at power-on) */
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     project_apply_io();
