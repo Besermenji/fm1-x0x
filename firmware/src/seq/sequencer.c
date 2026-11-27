@@ -172,13 +172,14 @@ static void fire_bass(seq_t *s, int b, int p, uint32_t step_q8, uint32_t carry, 
     note = note < 0 ? 0 : note > 127 ? 127 : note;
     if (gate == G_NOTE || !tr->sounding) {
         int slide = tr->sounding && prev_slide;
-        o->bass_on(o->ctx, b, note, (st->flags & BS_ACCENT) != 0, slide);
+        int on = o->bass_on(o->ctx, b, note, (st->flags & BS_ACCENT) != 0, slide);
         if (s->send_notes && s->ch[TRK_BASS0 + b] != SEQ_CH_OFF) {
             uint8_t old = s->bass_notes_out[b];
-            midi(o, (uint8_t)(0x90 | s->ch[TRK_BASS0 + b]), (uint8_t)note, (st->flags & BS_ACCENT) ? 127 : 90);
-            if (old && old != note)
+            if (on)
+                midi(o, (uint8_t)(0x90 | s->ch[TRK_BASS0 + b]), (uint8_t)note, (st->flags & BS_ACCENT) ? 127 : 90);
+            if (old && (!on || old != note))
                 midi(o, (uint8_t)(0x80 | s->ch[TRK_BASS0 + b]), old, 0);   /* legato: the new note first */
-            s->bass_notes_out[b] = (uint8_t)note;
+            s->bass_notes_out[b] = (uint8_t)(on ? note : 0);
         }
         tr->sounding = 1;
     }

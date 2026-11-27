@@ -777,6 +777,8 @@ static int expect(const char *what, const char *val)
         got = help_fits();
     else if (!strcmp(what, "played"))              /* sequenced 303 notes that sounded (a step's chance) */
         got = (int)eng_host_played;
+    else if (!strcmp(what, "noteskew"))            /* MIDI note-ons past the 303 notes that sounded */
+        got = (int)note_ons - (int)eng_host_played;
     else if (!strcmp(what, "rec"))
         got = ui.rec;
     else if (!strcmp(what, "listsel"))             /* the open list's selected row, -1 no list */

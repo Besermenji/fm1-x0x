@@ -87,7 +87,7 @@ typedef struct {
 } song_t;
 
 typedef struct {
-    void (*bass_on)(void *ctx, int part, int note, int accent, int slide);
+    int (*bass_on)(void *ctx, int part, int note, int accent, int slide);   /* 0 = it did not sound (its chance) */
     void (*bass_off)(void *ctx, int part);
     void (*midi)(void *ctx, uint8_t status, uint8_t d1, uint8_t d2);   /* clock / transport / notes out */
     void (*step)(void *ctx, int part, int step);                        /* UI playhead (optional) */

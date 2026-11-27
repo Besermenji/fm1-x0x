@@ -26,13 +26,14 @@ static void log_ev(int k, int a, int b, int c, int d)
  * MARK_NOTE + v logged as E_MARK v. 303 A's notes are the events under test. */
 #define MARK 1
 #define MARK_NOTE 40
-static void s_on(void *x, int p, int n, int acc, int sl)
+static int s_on(void *x, int p, int n, int acc, int sl)
 {
     (void)x;
     if (p == MARK)
         log_ev(E_MARK, n - MARK_NOTE, 0, 0, 0);
     else
         log_ev(E_ON, p, n, acc, sl);
+    return 1;
 }
 static void s_off(void *x, int p) { (void)x; if (p != MARK) log_ev(E_OFF, p, 0, 0, 0); }
 static void s_midi(void *x, uint8_t st, uint8_t d1, uint8_t d2) { (void)x; log_ev(E_MIDI, st, d1, d2, 0); }

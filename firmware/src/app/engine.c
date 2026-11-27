@@ -303,17 +303,18 @@ static int prob_skip(int part)                        /* ISR: 1 = this step does
 #ifdef X0X_HOST
 uint32_t eng_host_played;              /* the simulator's tests: sequenced 303 notes that sounded */
 #endif
-static void s_bon(void *x, int p, int note, int acc, int sl)
+static int s_bon(void *x, int p, int note, int acc, int sl)
 {
     (void)x;
     if (prob_skip(PART_303A + p)) {                   /* skipped: a rest */
         bass303_note_off(&b303[p]);
-        return;
+        return 0;
     }
 #ifdef X0X_HOST
     eng_host_played++;
 #endif
     bass303_note_on(&b303[p], note, acc, sl);
+    return 1;
 }
 static void s_boff(void *x, int p) { (void)x; bass303_note_off(&b303[p]); }
 static void s_midi(void *x, uint8_t st, uint8_t d1, uint8_t d2)
