@@ -9,7 +9,6 @@
 #include "../seq/sequencer.h"
 #include "../seq/tb3po.h"
 #include "../seq/motion.h"
-#include "../dsp/breaks.h"
 #include "../dsp/fxbus.h"            /* FX_* param indices (the send pages) */
 
 #ifndef X0X_VERSION                     /* a release build passes its own (tools/build.py --release) */
@@ -25,7 +24,7 @@ typedef struct {
     uint8_t accent_q7, keysound;         /* black drum keys sound: 0 = only when stopped or recording, 1 = always */
     uint8_t autosave_off;                /* 0: save by itself while stopped and idle (ui.c autosave) */
     uint8_t midi_ch[5];                  /* each part's MIDI channel (in and out): 0 = its default, 1-16,
-                                          * 17 = OFF */
+                                          * 17 = OFF; the first NPARTS used */
     uint8_t out_loud;                    /* 1: the output 6 dB hotter (the codec's full scale) */
     uint8_t usb_full;                    /* 1: USB audio at full level, the MASTER knob for the FM-1's own outputs */
     uint8_t one_core;                    /* 1: the second core stays off (GLO > 2ND CORE, or after it crashed

@@ -73,8 +73,8 @@ int main(void)
     }
     for (b = 0; b < BLOCKS; b++) {
         if (b % 40 == 0) {
-            master_key(&m1, 0, 1.0f);
-            master_key(&m2, 0, 1.0f);
+            master_key(&m1, 1.0f);
+            master_key(&m2, 1.0f);
         }
         for (i = 0; i < N; i++)
             x[i] = 1.6f * rnd() * (float)(b % 7) / 6.0f;

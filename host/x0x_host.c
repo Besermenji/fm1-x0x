@@ -15,8 +15,7 @@
  *   spin ENC N                   N detents at once (1 ms), exactly N (no knob acceleration)
  *   master N                     MASTER pot 0..4096
  *   param T V I VALUE            a sound pot (engine.h target, voice, index), as its knob would
- *   slot K NAME A.wav [B.wav..]  user sample slot K (0..2): one loop (zone) per WAV, encoded here
- *   slotimg K F.hdr F.bin       slot K from tools/upload_breaks.py --dry-run's image (the device format)
+ *   slotimg K F.hdr F.bin       user sample slot K (0..2) from tools/fm1_sample_upload.py build's image
  *   midi B0 B1 B2                incoming USB MIDI message (hex bytes)
  *   wav FILE | wavstop           start / stop recording the output
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
@@ -227,12 +226,10 @@ int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max)
     return n;
 }
 
-/* sample slots, two ways in:
- *  - slotimg: a slot image exactly as tools/upload_breaks.py writes it, read by the firmware's own
- *    slots.c (the device path: what the upload tool writes is what the firmware parses);
- *  - slot: WAVs encoded here, one zone each (quick, for scenarios that do not test the format). */
+/* the user sample slots (a sample voice will play them): a slot image exactly as tools/fm1_sample_upload.py
+ * writes it (slotimg), read by the firmware's own slots.c, so what the upload tool writes is what the firmware
+ * parses */
 static uint8_t slot_img[3][0x14000];
-static int slot_is_img[3];
 #define SMP_USER_XIP(k) ((const uint8_t *)slot_img[k])
 static uint32_t st_crc32(const void *p, uint32_t n)
 {
@@ -247,38 +244,20 @@ static uint32_t st_crc32(const void *p, uint32_t n)
 }
 #include "../firmware/src/app/slots.c"
 
-/* WAV slots */
-static uint8_t *slot_data[PLAT_NSLOTS][PLAT_SLOT_ZONES];
-static uint32_t slot_n[PLAT_NSLOTS][PLAT_SLOT_ZONES], slot_rate[PLAT_NSLOTS][PLAT_SLOT_ZONES];
-static int slot_nz[PLAT_NSLOTS];
-static char slot_name[PLAT_NSLOTS][9];
-int plat_slot_zones(int k)
-{
-    if (k < 0 || k >= PLAT_NSLOTS)
-        return 0;
-    return slot_is_img[k] ? usr_nz[k] : slot_nz[k];
-}
+int plat_slot_zones(int k) { return (k >= 0 && k < PLAT_NSLOTS) ? usr_nz[k] : 0; }
 const uint8_t *plat_slot(int k, int z, uint32_t *ns, uint32_t *rate, char name[9])
 {
-    if (k >= 0 && k < PLAT_NSLOTS && slot_is_img[k]) {    /* plat_fm1.c's plat_slot, verbatim */
-        const smp_user_hdr_t *h;
-        uint32_t i;
-        if (z < 0 || z >= usr_nz[k])
-            return 0;
-        h = (const smp_user_hdr_t *)smp_user_xip((uint32_t)k);
-        for (i = 0; i < 8u; i++)
-            name[i] = h->name[i] >= 32 && h->name[i] < 127 ? h->name[i] : 0;
-        name[8] = 0;
-        *ns = h->zone[z].n;
-        *rate = (h->zone[z].rate * 44100u + 32768u) >> 16;
-        return smp_user_xip((uint32_t)k) + SMP_USER_DATA + h->zone[z].off;
-    }
-    if (k < 0 || k >= PLAT_NSLOTS || z < 0 || z >= slot_nz[k])
+    const smp_user_hdr_t *h;                           /* plat_fm1.c's plat_slot, verbatim */
+    uint32_t i;
+    if (k < 0 || k >= PLAT_NSLOTS || z < 0 || z >= usr_nz[k])
         return 0;
-    *ns = slot_n[k][z];
-    *rate = slot_rate[k][z];
-    memcpy(name, slot_name[k], 9);
-    return slot_data[k][z];
+    h = (const smp_user_hdr_t *)smp_user_xip((uint32_t)k);
+    for (i = 0; i < 8u; i++)
+        name[i] = h->name[i] >= 32 && h->name[i] < 127 ? h->name[i] : 0;
+    name[8] = 0;
+    *ns = h->zone[z].n;
+    *rate = (h->zone[z].rate * 44100u + 32768u) >> 16;
+    return smp_user_xip((uint32_t)k) + SMP_USER_DATA + h->zone[z].off;
 }
 
 static uint32_t cpu_pct, cpu_peak;
@@ -533,12 +512,10 @@ static void boot(void)
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     seq.accent_q7 = proj.set.accent_q7;
     project_apply_io();                             /* clock and notes out, the MIDI channels, the output */
-    engine_brk_loops();
     lcd_fill(0, 0, 240, 240, C_BLACK);
     ui_init();
 }
 
-static uint8_t last_pat = 0xFF;
 static void run_ms(uint32_t ms)
 {
     static int32_t blk[512];
@@ -601,10 +578,6 @@ static void run_ms(uint32_t ms)
         else
             for (midi_rate_acc += midi_rate; midi_rate_acc >= 1000u; midi_rate_acc -= 1000u)
                 host_moq -= host_moq > 0;
-        if (seq.ppat[TRK_BRK] != last_pat) {
-            last_pat = seq.ppat[TRK_BRK];
-            engine_brk_loops();
-        }
         if (sim_listen && now_ms % 2000u == 0) {        /* the reader's HELLO, as web/reader sends it */
             static const uint8_t HELLO[] = {ANN_H0, ANN_H1, ANN_H2, ANN_HELLO, ANN_VER};
             ann_frame(HELLO, sizeof HELLO, now_ms);
@@ -641,122 +614,6 @@ static int key_of(const char *s)
     if (s[0] == 'b')
         return BLACK_K[atoi(s + 1) % 11];
     return atoi(s);
-}
-
-/* IMA ADPCM encoder (tools/sampleio.py's) */
-static const int16_t IMA_STEP_T[89] = {
-    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
-    107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
-    876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428,
-    4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350,
-    22385, 24623, 27086, 29794, 32767};
-static const int8_t IMA_IDX_T[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
-static void ima_encode(const int16_t *x, uint32_t n, uint8_t *out)
-{
-    int pred = 0, idx = 0;
-    uint32_t i;
-    for (i = 0; i < n; i++) {
-        int step = IMA_STEP_T[idx], diff = x[i] - pred, code = 0, vd = step >> 3;
-        if (diff < 0) {
-            code = 8;
-            diff = -diff;
-        }
-        if (diff >= step) {
-            code |= 4;
-            diff -= step;
-            vd += step;
-        }
-        if (diff >= step >> 1) {
-            code |= 2;
-            diff -= step >> 1;
-            vd += step >> 1;
-        }
-        if (diff >= step >> 2) {
-            code |= 1;
-            vd += step >> 2;
-        }
-        pred = code & 8 ? pred - vd : pred + vd;
-        pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
-        idx += IMA_IDX_T[code & 7];
-        idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
-        if (i & 1)
-            out[i >> 1] |= (uint8_t)(code << 4);
-        else
-            out[i >> 1] = (uint8_t)code;
-    }
-}
-
-static int load_slot(int k, int z, const char *path)
-{
-    FILE *f = fopen(path, "rb");
-    uint8_t h[12];
-    uint32_t rate = 44100, n = 0;
-    uint16_t ch = 1, bits = 16;
-    int16_t *x = 0;
-    if (!f)
-        return -1;
-    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
-        fclose(f);
-        return -1;
-    }
-    for (;;) {
-        uint8_t c[8];
-        uint32_t sz;
-        if (fread(c, 1, 8, f) != 8)
-            break;
-        sz = (uint32_t)c[4] | (uint32_t)c[5] << 8 | (uint32_t)c[6] << 16 | (uint32_t)c[7] << 24;
-        if (!memcmp(c, "fmt ", 4)) {
-            uint8_t fm[16];
-            if (fread(fm, 1, 16, f) != 16)
-                break;
-            ch = (uint16_t)(fm[2] | fm[3] << 8);
-            rate = (uint32_t)fm[4] | (uint32_t)fm[5] << 8 | (uint32_t)fm[6] << 16 | (uint32_t)fm[7] << 24;
-            bits = (uint16_t)(fm[14] | fm[15] << 8);
-            fseek(f, (long)(sz - 16 + (sz & 1)), SEEK_CUR);
-        } else if (!memcmp(c, "data", 4)) {
-            uint32_t frames = sz / (ch * (bits / 8u));
-            uint8_t *raw = malloc(sz);
-            if (fread(raw, 1, sz, f) != sz) {
-                free(raw);
-                break;
-            }
-            /* to mono 22050 (the slots' rate): average channels, decimate by 2 when 44.1k */
-            {
-                uint32_t step = rate >= 44100 ? 2 : 1, j;
-                x = malloc(sizeof(int16_t) * (frames / step + 1));
-                for (j = 0; j + step <= frames; j += step) {
-                    int32_t acc = 0;
-                    uint32_t s, cc;
-                    for (s = 0; s < step; s++)
-                        for (cc = 0; cc < ch; cc++) {
-                            const uint8_t *p = raw + ((j + s) * ch + cc) * (bits / 8u);
-                            int32_t v = bits == 16 ? (int16_t)(p[0] | p[1] << 8) : (int32_t)((p[0] | p[1] << 8 | p[2] << 16) << 8) >> 16;
-                            acc += v;
-                        }
-                    x[n++] = (int16_t)(acc / (int32_t)(step * ch));
-                }
-                rate /= step;
-            }
-            free(raw);
-            break;
-        } else {
-            fseek(f, (long)(sz + (sz & 1)), SEEK_CUR);
-        }
-    }
-    fclose(f);
-    if (!x || !n)
-        return -1;
-    if (n > 2u * (0x14000u - 512u))
-        n = 2u * (0x14000u - 512u);                  /* an 80 KiB slot */
-    free(slot_data[k][z]);
-    slot_data[k][z] = calloc(1, (n + 1) / 2 + 1);
-    ima_encode(x, n, slot_data[k][z]);
-    slot_n[k][z] = n;
-    slot_rate[k][z] = rate;
-    if (z + 1 > slot_nz[k])
-        slot_nz[k] = z + 1;
-    free(x);
-    return 0;
 }
 
 static bpart_t line_snap[NBASS];                  /* "snapline" */
@@ -909,10 +766,6 @@ static int expect(const char *what, const char *val)
     }
     else if (!strncmp(what, "playhead", 8))        /* playheadT: track T's step (1-based) */
         got = eng_step[atoi(what + 8)] + 1;
-    else if (!strncmp(what, "brkslice", 8))        /* brksliceS: step S's own slice (1-8), 0 = the generator's */
-        got = proj.pat[seq.ppat[PART_BRK]].brk.slice[atoi(what + 8)];
-    else if (!strcmp(what, "brknow"))               /* the slice sounding now, 1-8, 0 none */
-        got = engine_brk_slice() + 1;
     else if (!strcmp(what, "mempct"))
         got = project_mem_pct();
     else if (!strcmp(what, "part"))
@@ -924,7 +777,7 @@ static int expect(const char *what, const char *val)
     else if (!strcmp(what, "rec"))
         got = ui.rec;
     else if (!strcmp(what, "liststale")) {        /* the open list's rows for a drum track not the one picked */
-        int i, t = ui.part == PART_808 ? T_808 : T_909;
+        int i, t = T_909;
         got = 0;
         for (i = 0; ui.overlay == O_LIST && i < ui.list_n; i++)
             if (list_rows[i].kind == R_ENG && list_rows[i].a == t && list_rows[i].b < NDRUM &&
@@ -1008,22 +861,14 @@ static int expect(const char *what, const char *val)
         int b, s;
         sscanf(what, "note%d.%d", &b, &s);
         got = proj.pat[seq.ppat[PART_303A + b]].bass[b].step[s].note;
-    } else if (!strncmp(what, "brk", 3)) {
-        int s;
-        sscanf(what, "brk%d", &s);
-        got = (int)((proj.pat[seq.ppat[PART_BRK]].brk.steps >> s) & 1u);
     } else if (!strncmp(what, "sound", 5)) {       /* soundT.V.I */
         int t, v, i;
         sscanf(what, "sound%d.%d.%d", &t, &v, &i);
         got = proj.sound.v[t][v][i];
     } else if (!strcmp(what, "mute"))
         got = (int)seq.mute;
-    else if (!strcmp(what, "vmute"))                /* drum tracks muted on their own (bit kit * 11 + track) */
+    else if (!strcmp(what, "vmute"))                /* drum tracks muted on their own (bit = the track) */
         got = (int)seq.vmute;
-    else if (!strcmp(what, "loops"))
-        got = engine_brk_nslots();
-    else if (!strcmp(what, "loop_a"))
-        got = proj.pat[seq.ppat[PART_BRK]].brk.slot_a;
     else {
         printf("FAIL unknown expect %s\n", what);
         return 1;
@@ -1150,22 +995,7 @@ int main(int argc, char **argv)
             run_ms(1);
         } else if (!strcmp(cmd, "master"))
             master = (uint32_t)atoi(a);
-        else if (!strcmp(cmd, "slot")) {                /* slot K NAME a.wav [b.wav ...]: one zone each */
-            char *tok, *rest = line + 4;
-            int k, z = 0;
-            strtok(rest, " \t\n");                          /* K */
-            k = atoi(a);
-            tok = strtok(0, " \t\n");                      /* NAME */
-            snprintf(slot_name[k], sizeof slot_name[k], "%s", tok ? tok : "");
-            slot_nz[k] = 0;
-            while ((tok = strtok(0, " \t\n")) && z < PLAT_SLOT_ZONES) {
-                if (load_slot(k, z++, tok)) {
-                    printf("line %d: cannot load %s\n", lineno, tok);
-                    return 2;
-                }
-            }
-            engine_brk_loops();
-        } else if (!strcmp(cmd, "slotimg")) {          /* slotimg K FILE.hdr FILE.bin: as uploaded */
+        else if (!strcmp(cmd, "slotimg")) {          /* slotimg K FILE.hdr FILE.bin: as uploaded */
             int k = atoi(a);
             FILE *fh = fopen(b, "rb"), *fd = fopen(c, "rb");
             size_t nh, nd;
@@ -1186,10 +1016,8 @@ int main(int argc, char **argv)
                     return 2;
                 }
             }
-            slot_is_img[k] = 1;
             smp_user_scan((uint32_t)k);
             printf("  slot %d: %d zone(s) from the image\n", k, usr_nz[k]);
-            engine_brk_loops();
         } else if (!strcmp(cmd, "midiclear")) {
             cc_last_clear();
         } else if (!strcmp(cmd, "midirate")) {
@@ -1410,7 +1238,7 @@ int main(int argc, char **argv)
            render_budget_ns_total > 0 ? 100.0 * render_ns_total / render_budget_ns_total : 0.0,
            fails ? ", EXPECTATIONS FAILED" : "");
     if (getenv("X0X_PROFILE")) {
-        static const char *const N[ENG_PROF_N] = {"909", "808", "303A", "303B", "BREAK", "FX", "MASTER", "SEQ"};
+        static const char *const N[ENG_PROF_N] = {"909", "303A", "303B", "FX", "MASTER", "SEQ"};
         uint64_t tot = 0;
         int k;
         for (k = 0; k < ENG_PROF_N; k++)

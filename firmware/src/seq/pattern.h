@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X pattern model: 32 patterns, each holding the 909, the 808, two 303s and the break.
+/* X0X pattern model: 32 patterns, each holding the 909 and two 303s.
  *
  * Plain data, no pointers, so a pattern copies with an assignment and the project
  * stores the bytes. The UI edits these in place from the main loop while the
@@ -13,7 +13,7 @@
 #define NSTEPS 64
 #define NSW (NSTEPS / 32)            /* 32-bit words in a row of steps */
 #define NDRUM 11                     /* tracks per drum machine: the 11 black keys */
-#define NKIT 2                       /* 0 = 909 (drum909.h order), 1 = 808 (drum808.h order) */
+#define NKIT 1                       /* the 909 (drum909.h order) */
 #define NBASS 2                      /* 303 A, 303 B */
 
 enum { RATE_16, RATE_16T, RATE_32, RATE_8T, NRATES };      /* step length */
@@ -57,21 +57,9 @@ typedef struct {
     uint8_t rsv[2];
 } dpart_t;
 
-/* BREAK: the generator's settings (dsp/breaks.h) and the steps it may play on */
-enum { BRK_COMPLEX, BRK_ANCHOR, BRK_ROLL, BRK_FILL, BRK_R2, BRK_R3, BRK_R4, BRK_R8,
-       BRK_PHRASE, BRK_BCHANCE, BRK_ALEN, BRK_BLEN, BRK_NSET };
-typedef struct {
-    uint32_t steps;                   /* bit s = the break may sound on 16th s of the bar */
-    uint8_t set[BRK_NSET];            /* breaks.h param values, in BRK_* order */
-    uint8_t slot_a, slot_b;           /* loop A / B: the built-in bank, then the user slots (engine_brk_slot_names) */
-    uint8_t rsv[2];
-    uint8_t slice[16];                /* per 16th: 0 = the generator chooses, 1..8 = loop A's slice 1..8 */
-} brkpart_t;
-
 typedef struct {
     dpart_t drum[NKIT];
     bpart_t bass[NBASS];
-    brkpart_t brk;
     uint8_t swing;                    /* 0..100: 0 = straight (50 %), 100 = 75 % shuffle */
     uint8_t rsv[3];
 } pattern_t;

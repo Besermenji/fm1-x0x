@@ -125,15 +125,12 @@ int main(void)
         float before, dip, later;
         setup(127, 0, 60, 60);                                           /* ratio 1:1: PUMP alone */
         master_set(&M, MST_PUMP, 64);                                    /* ~12 dB */
-        master_set(&M, MST_PUMPSRC, PUMP_909);
         sine(buf, N, -6.0f, 0);
         run(buf, 4410);
         before = peak_db(buf + 2205, 2205);
-        master_key(&M, 1, 1.0f);                                         /* an 808 kick: not the source */
         sine(buf, 441, -6.0f, 4410);
         run(buf, 441);
-        CHECK(fabsf(peak_db(buf + 220, 220) - before) < 0.1f, "PUMP keyed by 909 ignores an 808 kick");
-        master_key(&M, 0, 1.0f);
+        master_key(&M, 1.0f);
         sine(buf, N, -6.0f, 4851);
         run(buf, N);
         dip = peak_db(buf + 1940, 110);                                  /* 44 - 46.5 ms after the kick */

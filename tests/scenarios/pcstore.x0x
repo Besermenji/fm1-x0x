@@ -10,7 +10,7 @@ release HOME
 expect tempo 120
 # PC IN CH 10, then PC 112 -> P2 (only the map after the stream can bring it back)
 tap GLO
-turn SELECT 9
+turn SELECT 7
 turn ALGO 10
 expect pcch 10
 midi C9 70 00

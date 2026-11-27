@@ -5,7 +5,7 @@
  * (Giannoulis / Massberg / Reiss's "smooth decoupled" design: the gain reduction itself is
  * smoothed, attack and release independent), makeup gain and a dry / wet mix for parallel
  * compression. At RATIO 1:1 with PUMP at 0 the stage is bypassed sample for sample.
- * PUMP: a 909 / 808 kick ducks the whole mix by its depth, rising in 3 ms and swelling back
+ * PUMP: the 909 kick ducks the whole mix by its depth, rising in 3 ms and swelling back
  * with the release: the sidechain pump of these styles, keyed by the sequencer rather than by
  * audio, so it needs no kick on the master and has no detector lag.
  *
@@ -19,7 +19,6 @@
 
 static const char *const RATIO_N[] = {"1:1", "1.5:1", "2:1", "3:1", "4:1", "6:1", "8:1", "12:1", "20:1", "INF"};
 static const float RATIO_V[] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f, 12.0f, 20.0f, 1e6f};
-static const char *const SRC_N[] = {"909", "808", "BOTH"};
 static const char *const MODE_N[] = {"OFF", "LP", "BP", "HP"};
 static const char *const ONOFF_N[] = {"OFF", "ON"};
 static const x0x_param_t MST_P[MST_NPARAMS] = {
@@ -30,7 +29,6 @@ static const x0x_param_t MST_P[MST_NPARAMS] = {
     {"MAKEUP", 127, 0, 0},            /* 0 .. 24 dB */
     {"MIX", 127, 127, 0},             /* dry .. wet */
     {"PUMP", 127, 0, 0},              /* 0 .. 24 dB of kick-keyed ducking */
-    {"PUMP BY", 2, 0, SRC_N},
     {"FILTER", 3, 0, MODE_N},
     {"CUTOFF", 127, 127, 0},
     {"RESO", 127, 20, 0},
@@ -151,7 +149,7 @@ void master_set(master_t *m, int i, int v)
         return;
     }
     m->pot[i] = (uint8_t)(v < 0 ? 0 : v > MST_P[i].max ? MST_P[i].max : v);
-    if (i <= MST_PUMPSRC)
+    if (i <= MST_PUMP)
         comp_coefs(m);
     else
         filt_coefs(m);
@@ -159,10 +157,9 @@ void master_set(master_t *m, int i, int v)
 
 int master_get(const master_t *m, int i) { return (i >= 0 && i < MST_NPARAMS) ? m->pot[i] : 0; }
 
-void master_key(master_t *m, int kit, float vel)
+void master_key(master_t *m, float vel)
 {
-    int src = m->pot[MST_PUMPSRC];
-    if (!m->pot[MST_PUMP] || (src == PUMP_909 && kit != 0) || (src == PUMP_808 && kit != 1))
+    if (!m->pot[MST_PUMP])
         return;
     m->pump_tgt = m->pump_db * (0.5f + 0.5f * vel);   /* an accented kick pumps deeper */
 }

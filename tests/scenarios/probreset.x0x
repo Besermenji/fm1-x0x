@@ -7,7 +7,7 @@ tapkey w0
 key w0 down
 turn SELECT -25
 key w0 up
-expect laneval7.0.0.0 106
+expect laneval5.0.0.0 106
 press SAVE
 tapkey w1
 release SAVE

@@ -11,20 +11,20 @@ tapkey w12
 key w0 down
 turn SELECT -25
 key w0 up
-expect laneval7.0.0.0 106
+expect laneval5.0.0.0 106
 key w8 down
 turn SELECT -21
 key w8 up
-expect laneval7.0.0.8 102
+expect laneval5.0.0.8 102
 # the end of the line: 8:8, and back up to 100 % (no value)
 key w12 down
 turn SELECT -60
 key w12 up
-expect laneval7.0.0.12 135
+expect laneval5.0.0.12 135
 key w12 down
 turn SELECT 60
 key w12 up
-expect laneval7.0.0.12 255
+expect laneval5.0.0.12 255
 expect hit0.0.0 1
 expect hit0.0.8 1
 tap GLO

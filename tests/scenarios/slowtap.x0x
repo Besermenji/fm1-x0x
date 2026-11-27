@@ -13,8 +13,8 @@ wait 600
 key w2 up
 expect hit0.0.2 1
 # a 303 step
-turn ALGO 2
-expect part 2
+turn ALGO 1
+expect part 1
 tap SEQ
 tapkey w0
 expect gate0.0 1

@@ -3,7 +3,7 @@
  * (fm1-polly firmware/src/backup.c). The project is storage.c's OBJ_SET, OBJ_SOUND and the packed stream OBJ_PAT0,
  * OBJ_PAT1, OBJ_SONG, OBJ_MOTION (project.c), each as stored, its format word first, and loads as project.c loads
  * it. Not the panel's calibration (OBJ_PANEL: it belongs to the unit), not
- * the break loops in the sample slots (re-load them from their WAVs). Over the update's SysEx framing (ota.c:
+ * the samples in the user slots (re-load them from their WAVs). Over the update's SysEx framing (ota.c:
  * F0 pack7(00 59 cmd len24 body ~sum(body)) F7); cmds 0x41..0x43 (ota.c has 0x11 and 0x30; editor.c its own
  * header, F0 7D 46 4C).
  *

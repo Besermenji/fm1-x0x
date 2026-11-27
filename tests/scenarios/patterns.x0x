@@ -45,8 +45,8 @@ tap PLAY
 # a 303 step edit: hold a step and turn its note knob
 tap EDIT
 tapkey w2
-turn ALGO 2
-expect part 2
+turn ALGO 1
+expect part 1
 key w0 down
 turn K1 3
 turn K4 1
