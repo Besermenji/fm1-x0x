@@ -3198,6 +3198,17 @@ static char *put_pct10(char *q, int v)                /* 123 -> "12.3%" */
     q = put_i(q, v % 10);
     return put_s(q, "%");
 }
+static void draw_c1_stack(int y)                     /* under the interrupts' stack: core 1's, while it runs */
+{
+    char t[40], *q;
+    uint32_t size = plat_c1_stack_size(), used;
+    if (!size)
+        return;
+    used = plat_c1_stack_used();
+    q = put_i(put_s(t, "C1 STACK "), (int)used);
+    put_s(put_i(put_s(q, " / "), (int)size), " B");
+    text_r(236, y, &FONT_XS, t, used * 4u > size * 3u ? RGB(255, 80, 60) : C_GRAY);
+}
 static void draw_perf(int band)
 {
     static const char *const SN[ENG_PROF_N] = {"303A", "303B", "FX", "MASTER", "SEQ"};
@@ -3272,6 +3283,7 @@ static void draw_perf(int band)
             put_s(put_i(q, (int)plat_irq_stack_size()), " B");
             text_r(236, 46, &FONT_XS, t, plat_irq_stack_used() * 4u > plat_irq_stack_size() * 3u ? RGB(255, 80, 60) : C_GRAY);
         }
+        draw_c1_stack(57);
         return;
     }
     if (perf.test >= 0) {                             /* the table, so far */
@@ -3291,14 +3303,15 @@ static void draw_perf(int band)
             }
         }
         if (perf.phase == 4)
-            cv_text(4, 50, &FONT_XS, "SEL: RUN IT AGAIN", C_DIM);
+            cv_text(4, 46, &FONT_XS, "SEL: RUN IT AGAIN", C_DIM);
         if (plat_irq_stack_size()) {                 /* the interrupts' stack, the deepest so far (after the test too) */
             q = put_s(t, "IRQ STACK ");
             q = put_i(q, (int)plat_irq_stack_used());
             q = put_s(q, " / ");
             put_s(put_i(q, (int)plat_irq_stack_size()), " B");
-            text_r(236, 50, &FONT_XS, t, plat_irq_stack_used() * 4u > plat_irq_stack_size() * 3u ? RGB(255, 80, 60) : C_GRAY);
+            text_r(236, 46, &FONT_XS, t, plat_irq_stack_used() * 4u > plat_irq_stack_size() * 3u ? RGB(255, 80, 60) : C_GRAY);
         }
+        draw_c1_stack(56);
         return;
     }
     for (k = 0; k < ENG_PROF_N; k++) {                /* each stage's share of the CPU */

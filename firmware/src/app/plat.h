@@ -87,5 +87,7 @@ uint32_t plat_ticks24(void);
 uint32_t plat_cpu_peak_pct(void);
 uint32_t plat_irq_stack_used(void);      /* the deepest the interrupts' stack has gone, bytes (0: unknown) */
 uint32_t plat_irq_stack_size(void);
+uint32_t plat_c1_stack_used(void);       /* the deepest core 1's render stack has gone, bytes */
+uint32_t plat_c1_stack_size(void);       /* what it may use before its guard stops it (0: core 1 is not running) */
 int plat_stalls(uint32_t s[3]);
 void plat_stalls_enable(int on);
