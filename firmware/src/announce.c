@@ -7,7 +7,7 @@
  *
  * The firmware is in charge of the words, without spending flash on them: it sends the screen's own text,
  * and its HELLO gives the link to its words file (its words.tsv, built by gen_words.py into ANN_WORDS_URL),
- * which the reader fetches to say "BD TUNE 37" as "bass drum tune 37". The link names the exact words this
+ * which the reader fetches to say "303A RESO 100" as the words it stands for. The link names the exact words this
  * build was made with, so an old device and a new one each get their own.
  *
  * SysEx over USB-MIDI, F0 7D 53 52 cmd args.. F7 ("SR"; fm1-reader/PROTOCOL.md):

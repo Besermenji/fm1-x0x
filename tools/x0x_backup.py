@@ -7,8 +7,7 @@
     python3 tools/x0x_backup.py info FILE
 
 A backup (.x0b) holds the project: the sounds, the 32 patterns, the song, the knob motion, the tempo and the
-settings. Not the break loops in the sample slots (load them again from their WAV files: tools/upload_breaks.py or
-the break loops page) and not the panel's calibration. X0X can play on while it is backed up (changes not saved yet
+settings. Not what is in the sample slots, and not the panel's calibration. X0X can play on while it is backed up (changes not saved yet
 are left out then: stop first to have them).
 
 A restore replaces the project. X0X must be stopped ("STOP FIRST" otherwise). It receives the whole backup and

@@ -47,6 +47,8 @@ tap LFO
 turn SELECT 9
 turn K2 4
 shot t13_mix_comp.png
+wait 1600
+shot t14_mix.png
 tap SEL
 shot t15_list.png
 turn SELECT 3
@@ -55,7 +57,7 @@ shot t16_list_edit.png
 tap HOME
 tap GLO
 shot t17_global.png
-turn SELECT 14
+turn SELECT 17
 shot t18_global_reset.png
 tap SEL
 shot t19_ask.png

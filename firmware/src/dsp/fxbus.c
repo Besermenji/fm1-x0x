@@ -208,8 +208,6 @@ static inline float fx_psin(uint32_t ph)                 /* parabolic sine of a 
 /* ===================================================================== */
 /* ROOM (X0X): diffusers into an 8-line feedback delay network            */
 /* ===================================================================== */
-/* The design, its storage format and its measured costs: docs/plans/2026-10-15-room-reverb.md. */
-
 /* The lines' lengths (fxbus.h). Primes, so no two lines have a resonance in common below the sample
  * rate, spread over about an octave (25.5 .. 50.9 ms); the shortest is just above the shortest comb
  * of the former CLASSIC reverb (9W9's), so the room sounds the same size. All are equal modulo 16, so

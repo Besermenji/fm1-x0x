@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
 # X0X: kept for a sample voice: fm1_sample_upload.py encodes the slots with it.
-"""Sample helpers shared by gen_samples.py (built-in sets), fm1_sample_upload.py
-(user slots) and tests/pitch.py. The web editor (web/editor.html) has a JS port of
-read_any_wav / resample / ima_encode / user_slot that must give the same bytes
-(web/test_web.mjs checks it).
+"""Sample helpers for fm1_sample_upload.py (the user sample slots).
 
 The float arithmetic here is part of the generated output: keep the order of
 operations (and Python's sum() where it is used) when touching these functions.

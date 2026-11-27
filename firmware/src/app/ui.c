@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X user interface v2 (docs/plans/2026-10-03-ui.md): panel input, screens, the knob strip,
+/* X0X user interface v2: panel input, screens, the knob strip,
  * lists, questions, the readout, and the key lights.
  *
  * Grammar: ALGORITHM = part, PRESETS = pattern, SELECT = move (page / list row), KNOB 1-4 =
@@ -1033,7 +1033,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         break;
     case B_PLAY: L("START / STOP"); L("HOME + PLAY: REDO"); break;
     case B_REC:
-        L("RECORD ON / OFF:"); L(is_303() ? "THE KEYS PLAY AND WRITE NOTES" : "BLACK KEYS, KNOB MOVES");
+        L("RECORD ON / OFF:"); L(is_303() ? "THE KEYS PLAY AND WRITE NOTES" : "KNOB MOVES");
         L("HOME + REC: UNDO"); L("SAVE + REC: CLEAR PART");
         break;
     case B_OCTDN:
@@ -1415,7 +1415,7 @@ static void run_action(int act, int arg)
         say("PATTERN CLEARED", 0);
         break;
     }
-    case ACT_COPY: {                                  /* arg: the pattern to paste onto (all three parts, */
+    case ACT_COPY: {                                  /* arg: the pattern to paste onto (both parts, */
         int dst = arg & 0xFF, i, rc = 0;              /* each as it plays now) */
         for (i = 0; i < NTRACKS; i++)                 /* (the bar: its swing and lanes) */
             if (seq.ppat[i] != dst)
@@ -2116,7 +2116,7 @@ static void list_enter(void)
     if (r.kind != R_ACT)
         return;
     if (r.a == ACT_CLEAR_PAT)
-        ask(ACT_CLEAR_PAT, 0, "CLEAR THIS PATTERN?", "ALL THREE PARTS");
+        ask(ACT_CLEAR_PAT, 0, "CLEAR THIS PATTERN?", "BOTH PARTS");
     else if (r.a == ACT_RESET)
         ask(ACT_RESET, 0, "FACTORY RESET?", "SOUND, PATTERNS, SONG");
     else if (r.a == ACT_SONG_CLR)

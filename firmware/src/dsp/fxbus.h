@@ -27,7 +27,7 @@
 #include "x0x_param.h"
 #include "x0x_dsp.h"
 
-/* ROOM's state (fx_room_t). The design and the block format: docs/plans/2026-10-15-room-reverb.md.
+/* ROOM's state (fx_room_t) and its block format.
  *
  * Each of the 8 lines is a ring of 16-sample blocks. A block is 16 8-bit mantissas and one exponent
  * byte. A line of length L has L / 16 + 1 blocks, the fewest that hold its L samples: at the start of

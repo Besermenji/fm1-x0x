@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1]
-PART_COLOURS = {"909": "#e8860f", "808": "#e0483e", "303A": "#4fae3a", "303B": "#2e9bd6", "BREAK": "#a066e0"}
+PART_COLOURS = {"303A": "#4fae3a", "303B": "#2e9bd6"}
 
 CSS = """
 :root {
@@ -128,7 +128,7 @@ def inline(t):
 
 
 def slug(title):
-    m = re.match(r"(\d+)\. ", title)                 # "8. Break", not "1.0.9 · 15 October" (an id each)
+    m = re.match(r"(\d+)\. ", title)                 # "7. TB-3PO", not "1.0.9 · 15 October" (an id each)
     return f"s{m.group(1)}" if m else re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
