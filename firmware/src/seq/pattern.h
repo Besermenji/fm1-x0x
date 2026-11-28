@@ -10,7 +10,9 @@
 
 #define NPAT 32
 #define NSTEPS 64
-#define NBASS 2                      /* 303 A, 303 B */
+/* the note parts, a pattern's lines in track order. The first NBASS of them are the 303 voices */
+enum { PART_303A, PART_303B, NPARTS };
+#define NBASS 2                      /* 303 voices: parts 303 A and 303 B */
 
 enum { RATE_16, RATE_16T, RATE_32, RATE_8T, NRATES };      /* step length */
 enum { DIR_FWD, DIR_REV, DIR_PINGPONG, DIR_RANDOM, NDIRS };  /* 303 playback direction */
@@ -46,7 +48,7 @@ typedef struct {
 } bpart_t;
 
 typedef struct {
-    bpart_t bass[NBASS];
+    bpart_t part[NPARTS];
     uint8_t swing;                    /* 0..100: 0 = straight (50 %), 100 = 75 % shuffle (the bar's: sequencer.h) */
     uint8_t rsv[3];
 } pattern_t;

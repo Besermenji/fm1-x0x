@@ -53,8 +53,8 @@
 
 #define FS 44100u
 #define TRK_BASS0 0
-#define TRK_BAR NBASS                 /* the bar: silent, 16 steps (see above) */
-#define NTRACKS (NBASS + 1)
+#define TRK_BAR NPARTS                /* the bar: silent, 16 steps (see above) */
+#define NTRACKS (NPARTS + 1)
 
 /* the mute bit of part p */
 static inline uint32_t seq_part_mask(int p) { return 1u << p; }
@@ -141,8 +141,8 @@ typedef struct {
     volatile uint32_t ext_pending;    /* external clocks received, not yet consumed */
     volatile uint8_t req_start, req_stop, req_cont; /* transport requests from the UI / MIDI */
     volatile uint8_t req_sync;        /* a tap: back to the quarter's start (seq_sync) */
-    uint32_t mut_rng[NBASS];          /* auto-mutate random streams */
-    uint8_t bass_notes_out[NBASS];    /* note echoed on MIDI, for the note off */
+    uint32_t mut_rng[NPARTS];         /* auto-mutate random streams */
+    uint8_t bass_notes_out[NPARTS];   /* note echoed on MIDI, for the note off */
 } seq_t;
 
 void seq_init(seq_t *s, pattern_t *patterns);

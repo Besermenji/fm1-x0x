@@ -617,7 +617,7 @@ static int key_of(const char *s)
     return atoi(s);
 }
 
-static bpart_t line_snap[NBASS];                  /* "snapline" */
+static bpart_t line_snap[NPARTS];                 /* "snapline" */
 extern uint32_t eng_host_played;                 /* engine.c */
 static pattern_t pat_snap[NPAT];                  /* "snapproj": the patterns, for "expect projsame" */
 /* ------------------------------------------- backup / restore over USB --- */
@@ -730,8 +730,8 @@ static int expect(const char *what, const char *val)
     else if (!strncmp(what, "perfc2", 6))          /* perfc2K: scenario K's second-core share x 10 */
         got = perf.res_c2[atoi(what + 6) % 3];
     else if (!strncmp(what, "linechg", 7)) {       /* linechgB: 303 B's steps differ from snapline B */
-        int b = atoi(what + 7) % NBASS;
-        got = memcmp(cur_pat()->bass[b].step, line_snap[b].step, sizeof line_snap[b].step) != 0;
+        int b = atoi(what + 7) % NPARTS;
+        got = memcmp(cur_pat()->part[b].step, line_snap[b].step, sizeof line_snap[b].step) != 0;
     } else if (!strcmp(what, "guard"))               /* the overload guard: 1 engaged */
         got = engine_guard_active();
     else if (!strcmp(what, "guardcount"))
@@ -851,15 +851,15 @@ static int expect(const char *what, const char *val)
     } else if (!strncmp(what, "gate", 4)) {        /* gateB.S: 303 B step S gate */
         int b, s;
         sscanf(what, "gate%d.%d", &b, &s);
-        got = bstep_gate(&proj.pat[seq.ppat[PART_303A + b]].bass[b].step[s]);
+        got = bstep_gate(&proj.pat[seq.ppat[PART_303A + b]].part[b].step[s]);
     } else if (!strncmp(what, "slide", 5)) {       /* slideB.S: 303 B step S slides into the next */
         int b, s;
         sscanf(what, "slide%d.%d", &b, &s);
-        got = (proj.pat[seq.ppat[PART_303A + b]].bass[b].step[s].flags & BS_SLIDE) != 0;
+        got = (proj.pat[seq.ppat[PART_303A + b]].part[b].step[s].flags & BS_SLIDE) != 0;
     } else if (!strncmp(what, "note", 4)) {
         int b, s;
         sscanf(what, "note%d.%d", &b, &s);
-        got = proj.pat[seq.ppat[PART_303A + b]].bass[b].step[s].note;
+        got = proj.pat[seq.ppat[PART_303A + b]].part[b].step[s].note;
     } else if (!strncmp(what, "sound", 5)) {       /* soundT.V.I */
         int t, v, i;
         sscanf(what, "sound%d.%d.%d", &t, &v, &i);
@@ -1047,8 +1047,8 @@ int main(int argc, char **argv)
             snprintf(out, sizeof out, "%s/%s", dir, a);
             wav_open(out);
         } else if (!strcmp(cmd, "snapline")) {
-            int b = atoi(a) % NBASS;
-            line_snap[b] = cur_pat()->bass[b];
+            int b = atoi(a) % NPARTS;
+            line_snap[b] = cur_pat()->part[b];
         } else if (!strcmp(cmd, "load"))              /* load N: every block costs N% (the guard's input) */
             load_force = atoi(a);
         else if (!strcmp(cmd, "peakreset"))
@@ -1095,10 +1095,10 @@ int main(int argc, char **argv)
             }
             for (i = 0; i < NPAT; i++) {
                 int k;
-                for (k = 0; k < NBASS; k++) {
-                    proj.pat[i].bass[k].len = 64;
-                    proj.pat[i].bass[k].rate = 0;
-                    proj.pat[i].bass[k].dir = 0;
+                for (k = 0; k < NPARTS; k++) {
+                    proj.pat[i].part[k].len = 64;
+                    proj.pat[i].part[k].rate = 0;
+                    proj.pat[i].part[k].dir = 0;
                 }
             }
             proj.arr.song.len = 0;
@@ -1113,8 +1113,8 @@ int main(int argc, char **argv)
                 for (k = 0; k < NBASS; k++)
                     for (v = 0; v < NSTEPS; v++) {
                         r ^= r << 13, r ^= r >> 17, r ^= r << 5;
-                        proj.pat[p].bass[k].step[v].note = (uint8_t)(24 + r % 72u);
-                        proj.pat[p].bass[k].step[v].flags = (uint8_t)((r >> 8) % 3u | ((r >> 16) & (BS_ACCENT | BS_SLIDE)));
+                        proj.pat[p].part[k].step[v].note = (uint8_t)(24 + r % 72u);
+                        proj.pat[p].part[k].step[v].flags = (uint8_t)((r >> 8) % 3u | ((r >> 16) & (BS_ACCENT | BS_SLIDE)));
                     }
             mark_dirty();
         } else if (!strcmp(cmd, "snapproj")) {

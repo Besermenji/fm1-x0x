@@ -40,13 +40,13 @@ typedef struct {
     uint8_t mixsel;                    /* MIX's PARTS: the part the knobs set (black keys 1-2) */
     int8_t oct;
     uint8_t rec;
-    uint8_t freeplay[NBASS];           /* SEQ > FREE PLAY: the keys play the 303, nothing written (not saved) */
-    uint8_t wpos[NBASS];
+    uint8_t freeplay[NPARTS];          /* SEQ > FREE PLAY: the keys play the 303, nothing written (not saved) */
+    uint8_t wpos[NPARTS];
     int8_t held_step;
     uint8_t step_edited;
     uint8_t step_preview;              /* the held step is sounding (only while stopped) */
     uint8_t step_created;              /* the press turned the held step on (its release keeps it) */
-    uint8_t gen_stale[NBASS];          /* TB-3PO's knobs changed since the line was written */
+    uint8_t gen_stale[NPARTS];         /* TB-3PO's knobs changed since the line was written */
     uint32_t btn, keys, btn_used;
     int8_t chain_first;
     uint32_t enc_t[NE];
@@ -119,7 +119,7 @@ static song_t *song(void) { return &proj.arr.song; }
 static int is_303(void) { return ui.part == PART_303A || ui.part == PART_303B; }
 static int bidx(void) { return ui.part == PART_303B ? 1 : 0; }
 static int kbd_on(void) { return is_303() && (ui.rec || ui.freeplay[bidx()]); }   /* the keys a keyboard */
-static uint8_t kbd_held_note[NBASS];
+static uint8_t kbd_held_note[NPARTS];
 static int held_note_of(const bpart_t *bp, int s);
 static void sp_step(int s);                   /* a step put on / off, to a screen reader */
 
@@ -310,12 +310,12 @@ static int pref_get(pref_t r)
     switch (r.kind) {
     case R_ENG: return proj.sound.v[r.a][r.b][r.c];
     case R_SWING: return pat_of(TRK_BAR)->swing;
-    case R_BLEN: return pat_of(TRK_BASS0 + r.a)->bass[r.a].len - 1;
-    case R_BRATE: return pat_of(TRK_BASS0 + r.a)->bass[r.a].rate;
-    case R_BDIR: return pat_of(TRK_BASS0 + r.a)->bass[r.a].dir;
-    case R_BTRANS: return pat_of(TRK_BASS0 + r.a)->bass[r.a].transpose;
+    case R_BLEN: return pat_of(TRK_BASS0 + r.a)->part[r.a].len - 1;
+    case R_BRATE: return pat_of(TRK_BASS0 + r.a)->part[r.a].rate;
+    case R_BDIR: return pat_of(TRK_BASS0 + r.a)->part[r.a].dir;
+    case R_BTRANS: return pat_of(TRK_BASS0 + r.a)->part[r.a].transpose;
     case R_GEN: {
-        const tb3po_cfg_t *g = &p->bass[r.a].gen;
+        const tb3po_cfg_t *g = &p->part[r.a].gen;
         switch (r.c) {
         case G_DENS: return g->density;
         case G_ACC: return g->accent;
@@ -382,12 +382,12 @@ static void pref_set(pref_t r, int v)
             master_djf_pots(v, &proj.sound.v[T_MST][0][MST_MODE], &proj.sound.v[T_MST][0][MST_CUTOFF]);
         break;
     case R_SWING: pat_of(TRK_BAR)->swing = (uint8_t)v; break;
-    case R_BLEN: pat_of(TRK_BASS0 + r.a)->bass[r.a].len = (uint8_t)(v + 1); break;
-    case R_BRATE: pat_of(TRK_BASS0 + r.a)->bass[r.a].rate = (uint8_t)v; break;
-    case R_BDIR: pat_of(TRK_BASS0 + r.a)->bass[r.a].dir = (uint8_t)v; break;
-    case R_BTRANS: pat_of(TRK_BASS0 + r.a)->bass[r.a].transpose = (uint8_t)v; break;
+    case R_BLEN: pat_of(TRK_BASS0 + r.a)->part[r.a].len = (uint8_t)(v + 1); break;
+    case R_BRATE: pat_of(TRK_BASS0 + r.a)->part[r.a].rate = (uint8_t)v; break;
+    case R_BDIR: pat_of(TRK_BASS0 + r.a)->part[r.a].dir = (uint8_t)v; break;
+    case R_BTRANS: pat_of(TRK_BASS0 + r.a)->part[r.a].transpose = (uint8_t)v; break;
     case R_GEN: {
-        tb3po_cfg_t *g = &p->bass[r.a].gen;
+        tb3po_cfg_t *g = &p->part[r.a].gen;
         switch (r.c) {
         case G_DENS: g->density = (uint8_t)v; break;
         case G_ACC: g->accent = (uint8_t)v; break;
@@ -920,7 +920,7 @@ static int part_used(const pattern_t *pt, int part)
 {
     int s;
     for (s = 0; s < NSTEPS; s++)
-        if (bstep_gate(&pt->bass[part].step[s]) != G_REST)
+        if (bstep_gate(&pt->part[part].step[s]) != G_REST)
             return 1;
     return 0;
 }
@@ -956,7 +956,7 @@ static int copy_part(int dst, int src, int part)
     if (part == TRK_BAR)
         d->swing = a->swing;                          /* the bar: its groove (and below, its lanes) */
     else
-        d->bass[part] = a->bass[part];
+        d->part[part] = a->part[part];
     clear_lanes(dst, part);
     for (k = 0; k < NLANE; k++) {                     /* a copy lands on pattern dst: never copied again */
         const lane_t *l = &proj.arr.lane[k];
@@ -980,7 +980,7 @@ static void clear_part(pattern_t *p, int part)
         p->swing = 0;
     else
         for (i = 0; i < NSTEPS; i++)
-            p->bass[part].step[i].flags = G_REST;
+            p->part[part].step[i].flags = G_REST;
 }
 
 /* ============================================================ help cards === */
@@ -1268,11 +1268,11 @@ static void perf_build(void)
         pattern_init(p, 0x3B0u + 977u * (uint32_t)i, 0x5A1u + 613u * (uint32_t)i);
         for (b = 0; b < (i ? NBASS : 1); b++) {
             if (i == 2) {
-                p->bass[b].gen.density = 100;
-                p->bass[b].gen.accent = 60;
-                p->bass[b].gen.slide = 40;
+                p->part[b].gen.density = 100;
+                p->part[b].gen.accent = 60;
+                p->part[b].gen.slide = 40;
             }
-            tb3po_generate(&p->bass[b]);
+            tb3po_generate(&p->part[b]);
         }
     }
 }
@@ -1743,7 +1743,7 @@ static int kbd_note(int k) { return 41 + k + 12 * ui.oct; }
 
 static void bass_write(int b, int note, int gate)
 {
-    bpart_t *bp = &cur_pat()->bass[b];
+    bpart_t *bp = &cur_pat()->part[b];
     int len = bp->len ? bp->len : 16, w = ui.wpos[b] % len;
     uint8_t f = (uint8_t)gate;
     if (gate == G_NOTE) {
@@ -1769,7 +1769,7 @@ static void bass_write(int b, int note, int gate)
 static struct {
     bpart_t *bp;                                      /* the line being written (none: 0) */
     uint8_t first, last;                              /* the note's step, its last tie so far */
-} kbd_rec[NBASS];
+} kbd_rec[NPARTS];
 
 static void kbd_rec_end(int b)
 {
@@ -1787,12 +1787,12 @@ static void kbd_rec_end(int b)
 static void kbd_rec_tick(void)                         /* each pass of the main loop */
 {
     int b;
-    for (b = 0; b < NBASS; b++) {
+    for (b = 0; b < NPARTS; b++) {
         bpart_t *bp = kbd_rec[b].bp;
         int s, len;
         if (!bp)
             continue;
-        if (!ui.rec || !seq.playing || !kbd_held_note[b] || bp != &pat_of(PART_303A + b)->bass[b]) {
+        if (!ui.rec || !seq.playing || !kbd_held_note[b] || bp != &pat_of(PART_303A + b)->part[b]) {
             kbd_rec_end(b);
             continue;
         }
@@ -1813,13 +1813,13 @@ static void bass_kbd(int key, int down)
         engine_bass_on(b, n, (ui.btn & (1u << B_ENV)) != 0, legato);
         kbd_held_note[b] = (uint8_t)n;
         if (ui.rec && !seq.playing) {
-            bpart_t *bp = &cur_pat()->bass[b];
+            bpart_t *bp = &cur_pat()->part[b];
             int len = bp->len ? bp->len : 16, p = (ui.wpos[b] % len + len - 1) % len;
             if (legato && bstep_gate(&bp->step[p]) != G_REST)
                 bp->step[p].flags |= BS_SLIDE;        /* the step written before slides into this one */
             bass_write(b, n, G_NOTE);
         } else if (ui.rec && seq.playing) {
-            bpart_t *bp = &cur_pat()->bass[b];
+            bpart_t *bp = &cur_pat()->part[b];
             int len = bp->len ? bp->len : 16, s = rec_step(TRK_BASS0 + b) % len, p = (s + len - 1) % len;
             if (kbd_rec[b].bp == bp && kbd_rec[b].last == s && kbd_rec[b].first != s)
                 kbd_rec[b].last = (uint8_t)p;         /* (its tie on this step: this note's now) */
@@ -1950,7 +1950,7 @@ static int key_sounds(void) { return proj.set.keysound || !seq.playing || ui.rec
 static void bass_step_key(int white, int down)
 {
     int b = bidx(), s = ui.spage * 16 + white;
-    bpart_t *bp = &cur_pat()->bass[b];
+    bpart_t *bp = &cur_pat()->part[b];
     if (s >= NSTEPS)
         return;
     if (down && ui.view == V_SEQ && ui.held_step >= 0 && ui.held_step != s) {   /* a later step: the note's length */
@@ -2001,7 +2001,7 @@ static int perf_testing(void) { return perf.test >= 0 && perf.phase != 4; }
  * becomes a note of its own */
 static void held_note_by(int by)
 {
-    bpart_t *bp = &cur_pat()->bass[bidx()];
+    bpart_t *bp = &cur_pat()->part[bidx()];
     bstep_t *st = &bp->step[ui.held_step];
     int n = held_note_of(bp, ui.held_step) + by;
     st->note = (uint8_t)(n < 12 ? 12 : n > 108 ? 108 : n);
@@ -2267,7 +2267,7 @@ static void button_tap(int b)
         } else if (steps_view() && is_303() && !ui.rec && ui.held_step >= 0) {   /* a held step: its octave */
             held_note_by(up ? 12 : -12);
         } else if (ui.view == V_GEN) {
-            bpart_t *bp = &cur_pat()->bass[bidx()];
+            bpart_t *bp = &cur_pat()->part[bidx()];
             if (up) {
                 char t[20];
                 bp->gen.seed = tb3po_new_seed(plat_ms() ^ (ui.frame << 7));
@@ -2457,7 +2457,7 @@ static void input(void)
             continue;
         }
         if (ui.view == V_SEQ && is_303() && ui.held_step >= 0) {     /* SEQ, a held step's knobs edit it */
-            bpart_t *bp = &cur_pat()->bass[bidx()];
+            bpart_t *bp = &cur_pat()->part[bidx()];
             bstep_t *st = &bp->step[ui.held_step];
             ui.step_edited = 1;
             mark_dirty();
@@ -2844,7 +2844,7 @@ static void play_icon(int32_t x, int32_t y, uint16_t c)
 static int steps_len(void)
 {
     if (!ui.rec)
-        return cur_pat()->bass[bidx()].len;
+        return cur_pat()->part[bidx()].len;
     return 0;
 }
 
@@ -2942,7 +2942,7 @@ static int held_note_of(const bpart_t *bp, int s)
 static void draw_303(int band, int gen)
 {
     int b = bidx(), c, o = band * BAND_H, n;       /* o: drawn in the screen's rows, minus the band's */
-    const bpart_t *bp = &cur_pat()->bass[b];
+    const bpart_t *bp = &cur_pat()->part[b];
     int ph = seq.playing ? eng_step[TRK_BASS0 + b] : -1, lo = 127, hi = 0;
     uint16_t col = part_col();
     uint32_t lmarks = gen ? 0 : lock_marks(-1, -1, ui.spage * 16);
@@ -3064,7 +3064,7 @@ static void draw_home(int band)
         }
     } else {
         for (p = 0; p < NPARTS; p++) {
-            const bpart_t *bp = &pat_of(p)->bass[p];
+            const bpart_t *bp = &pat_of(p)->part[p];
             uint32_t bits = 0;
             int s, base = seq.playing ? (eng_step[TRK_BASS0 + p] & ~15) : 0;
             for (s = 0; s < 16; s++)
@@ -3692,7 +3692,7 @@ static uint32_t knobs_sig(void)
         MIXIN(lock_of(r, lock_step()) + 1);
     }
     if (ui.held_step >= 0) {
-        const bstep_t *st = &cur_pat()->bass[bidx()].step[ui.held_step];
+        const bstep_t *st = &cur_pat()->part[bidx()].step[ui.held_step];
         MIXIN(st->note | st->flags << 8);
     }
 #undef MIXIN
@@ -3767,7 +3767,7 @@ static void draw_knobs(void)
     if (ui.view == V_SEQ && is_303() && ui.held_step >= 0) {     /* SEQ: the held step's own knobs */
         static const char *const SN[4] = {"NOTE", "GATE", "ACCENT", "SLIDE"};
         static const char *const G[3] = {"REST", "NOTE", "TIE"};
-        const bpart_t *bp = &cur_pat()->bass[bidx()];
+        const bpart_t *bp = &cur_pat()->part[bidx()];
         const bstep_t *st = &bp->step[ui.held_step];
         for (i = 0; i < 4; i++) {
             char v[12];
@@ -3890,7 +3890,7 @@ static void leds(void)
         } else if (ui.view == V_MIX || ui.view == V_FX) {
             /* the master and the effects: the keys have nothing to choose */
         } else if (is_303() && !kbd_on()) {           /* notes bright, ties dim */
-            const bpart_t *bp = &cur_pat()->bass[bidx()];
+            const bpart_t *bp = &cur_pat()->part[bidx()];
             int ph = eng_step[TRK_BASS0 + bidx()];
             for (i = 0; i < 16; i++) {
                 int s = step_of((int)i), g = s < bp->len ? bstep_gate(&bp->step[s]) : G_REST, on = g == G_NOTE;
@@ -4034,7 +4034,7 @@ static void sp_steps(void)
         int s = step_of(c), on;
         if (s >= len)
             break;
-        on = bstep_gate(&cur_pat()->bass[bidx()].step[s]) != G_REST;
+        on = bstep_gate(&cur_pat()->part[bidx()].step[s]) != G_REST;
         if (on) {
             sp_cat(" ");
             sp_int(s + 1);
@@ -4171,7 +4171,7 @@ static void sp_step(int s)
         return;
     q = put_i(put_s(t, "STEP "), s + 1);
     {
-        const bpart_t *bp = &cur_pat()->bass[bidx()];
+        const bpart_t *bp = &cur_pat()->part[bidx()];
         if (bstep_gate(&bp->step[s]) == G_REST)
             put_s(q, " OFF");
         else

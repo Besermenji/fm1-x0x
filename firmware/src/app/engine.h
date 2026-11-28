@@ -21,7 +21,6 @@
 enum { T_303, T_FX, T_MIX, T_MST, NTARGETS };
 #define T_PROB NTARGETS                /* a lane's pseudo-target: a step's chance, 5..100 % (not in sound_t);
                                         * voice = part << 4 */
-enum { PART_303A, PART_303B, NPARTS };
 /* T_MIX, per part: level, reverb send, delay send, pan (64 = centre) */
 enum { MX_LEVEL, MX_REV, MX_DLY, MX_PAN, MX_NPARAMS };
 #define NVOICES_MAX 2                  /* the 303s, the mixer's parts, FX's 16-param voices (engine.c checks) */

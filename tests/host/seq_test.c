@@ -48,7 +48,7 @@ static void mark(int i, int v, uint32_t mask)
     int k;
     for (k = 0; k < 32; k++)
         if (mask >> k & 1u)
-            P[i].bass[MARK].step[k] = (bstep_t){(uint8_t)(MARK_NOTE + v), G_NOTE};
+            P[i].part[MARK].step[k] = (bstep_t){(uint8_t)(MARK_NOTE + v), G_NOTE};
 }
 
 /* render like the engine: block of 256, split at events */
@@ -118,7 +118,7 @@ static void test_bar_is_16(void)
     for (k = 0; k < 3; k++) {
         reset();
         S.bpm = 120.0f;
-        P[0].bass[0].len = P[0].bass[MARK].len = (uint8_t)LEN[k];
+        P[0].part[0].len = P[0].part[MARK].len = (uint8_t)LEN[k];
         mark(1, 2, 1u);                                      /* pattern 2's marker on its step 1 */
         seq_start(&S);
         run((uint32_t)(step * 5));
@@ -150,8 +150,8 @@ static void test_swing_and_rates(void)
     reset();
     S.bpm = 120.0f;
     P[0].swing = 100;
-    P[0].bass[MARK].rate = RATE_16T;
-    P[0].bass[MARK].len = 12;
+    P[0].part[MARK].rate = RATE_16T;
+    P[0].part[MARK].len = 12;
     mark(0, 7, 0xFFFu);
     seq_start(&S);
     run(44100);
@@ -167,12 +167,12 @@ static void test_swing_and_rates(void)
  * play at the same rate (RATE_*). */
 static void swing_setup(int dir, int len, int rate)
 {
-    bpart_t *b = &P[0].bass[0];
+    bpart_t *b = &P[0].part[0];
     int s;
     reset();
     S.bpm = 120.0f;
     P[0].swing = 100;
-    P[0].bass[MARK].rate = (uint8_t)rate;
+    P[0].part[MARK].rate = (uint8_t)rate;
     mark(0, 7, 0xFFFFu);
     b->rate = (uint8_t)rate;
     b->len = (uint8_t)len;
@@ -422,7 +422,7 @@ static void test_303(void)
     double step = 44100.0 * 60.0 / 120.0 / 4.0;
     reset();
     S.bpm = 120.0f;
-    b = &P[0].bass[0];
+    b = &P[0].part[0];
     b->len = 8;
     b->step[0] = (bstep_t){36, G_NOTE};                       /* plain: off at half step */
     b->step[1] = (bstep_t){38, G_NOTE | BS_SLIDE};            /* slides into step 2 */
@@ -455,8 +455,8 @@ static void test_polymeter_cue_chain(void)
     double step = 44100.0 * 60.0 / 120.0 / 4.0;
     reset();
     S.bpm = 120.0f;
-    P[0].bass[0].len = 3;
-    P[0].bass[0].step[0] = (bstep_t){36, G_NOTE};
+    P[0].part[0].len = 3;
+    P[0].part[0].step[0] = (bstep_t){36, G_NOTE};
     mark(0, 0, 1u);
     mark(1, 1, 1u);                                    /* SD only in pattern 2 */
     seq_start(&S);
@@ -507,9 +507,9 @@ static void sync_at(double steps)
     mark(0, 1, 1u << 6);
     mark(0, 2, 1u);
     mark(1, 3, 1u);                            /* pattern 2: MT on 1 */
-    P[0].bass[0].len = 3;                                   /* a 3-step 303: notes 36 and 48 on its steps 2, 3 */
-    P[0].bass[0].step[1] = (bstep_t){36, G_NOTE};
-    P[0].bass[0].step[2] = (bstep_t){48, G_NOTE};
+    P[0].part[0].len = 3;                                   /* a 3-step 303: notes 36 and 48 on its steps 2, 3 */
+    P[0].part[0].step[1] = (bstep_t){36, G_NOTE};
+    P[0].part[0].step[2] = (bstep_t){48, G_NOTE};
     seq_start(&S);
     run((uint32_t)(44100.0 * 60.0 / 120.0 / 4.0 * steps));
 }
@@ -603,8 +603,8 @@ static void test_part_cue(void)
     reset();
     S.bpm = 120.0f;
     mark(0, 0, 1u);
-    P[0].bass[MARK].len = 3;                                    /* 303 B: a 3-step loop */
-    P[1].bass[0].step[0] = (bstep_t){50, G_NOTE};               /* 303 A in pattern 2 */
+    P[0].part[MARK].len = 3;                                    /* 303 B: a 3-step loop */
+    P[1].part[0].step[0] = (bstep_t){50, G_NOTE};               /* 303 A in pattern 2 */
     seq_start(&S);
     run((uint32_t)(step * 5));
     seq_cue_part(&S, TRK_BASS0, 1);
@@ -734,7 +734,7 @@ static void test_ext_cue_together(void)
     for (i = 0; i < 2; i++) {
         mark(i, 0, 0x1111u);                     /* the bar's kicks and 303 A's notes on 1, 5, 9, 13 */
         for (j = 0; j < 16; j += 4)
-            P[i].bass[0].step[j].flags = G_NOTE;
+            P[i].part[0].step[j].flags = G_NOTE;
     }
     for (i = 0; i < 2; i++) {
         seq_ext_clock(&S);

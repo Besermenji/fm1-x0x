@@ -9,8 +9,8 @@ void pattern_init(pattern_t *p, uint32_t seed_a, uint32_t seed_b)
     uint8_t *z = (uint8_t *)p;
     for (i = 0; i < sizeof *p; i++)
         z[i] = 0;
-    for (b = 0; b < NBASS; b++) {
-        bpart_t *bp = &p->bass[b];
+    for (b = 0; b < NPARTS; b++) {
+        bpart_t *bp = &p->part[b];
         bp->len = 16;
         bp->rate = RATE_16;
         bp->dir = DIR_FWD;

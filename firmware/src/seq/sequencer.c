@@ -50,9 +50,8 @@ uint32_t seq_step_q8(const seq_t *s, int rate)
     return (uint32_t)(q * 256.0f * (float)TICKS_PER_STEP[rate & 3] / 24.0f);
 }
 
-static int is_bass(int t) { return t >= TRK_BASS0 && t < TRK_BASS0 + NBASS; }
-static int is_part(int t) { return t < TRK_BAR; }
-static bpart_t *bpart(const seq_t *s, int b) { return &s->pat[s->ppat[TRK_BASS0 + b]].bass[b]; }
+static int is_part(int t) { return t >= TRK_BASS0 && t < TRK_BAR; }
+static bpart_t *bpart(const seq_t *s, int b) { return &s->pat[s->ppat[TRK_BASS0 + b]].part[b]; }
 
 int seq_part_len(const seq_t *s, int t)
 {
@@ -89,7 +88,7 @@ static uint32_t rng_next(uint32_t *r)
 static int next_pos(seq_t *s, int t, int p, int commit)
 {
     seq_track_t *tr = &s->t[t];
-    int len = seq_part_len(s, t), dir = is_bass(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
+    int len = seq_part_len(s, t), dir = is_part(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
     switch (dir & 3) {
     case DIR_REV:
         return (p - 1 + len) % len;
@@ -119,7 +118,7 @@ static int next_pos(seq_t *s, int t, int p, int commit)
 static uint32_t next_swing_delay(seq_t *s, int t, int p, int rate, uint32_t L)
 {
     int odd;
-    switch (is_bass(t) ? bpart(s, t - TRK_BASS0)->dir & 3 : DIR_FWD) {
+    switch (is_part(t) ? bpart(s, t - TRK_BASS0)->dir & 3 : DIR_FWD) {
     case DIR_REV:                                    /* by position, from where it starts: its last step */
         odd = (seq_part_len(s, t) - 1 - next_pos(s, t, p, 0)) & 1;
         break;
@@ -301,29 +300,29 @@ static uint32_t fire_step(seq_t *s, int t, const seq_sink_t *o)
     uint32_t changed = 0;
     uint32_t L = seq_step_q8(s, rate);
     uint32_t carry = tr->to_next < 256u ? tr->to_next : 0;   /* the step was due this far into the sample: keep it */
-    int bass = is_bass(t);
+    int part = is_part(t);
     if (!tr->started) {
-        p = (bass && bpart(s, t - TRK_BASS0)->dir == DIR_REV) ? seq_part_len(s, t) - 1 : 0;
+        p = (part && bpart(s, t - TRK_BASS0)->dir == DIR_REV) ? seq_part_len(s, t) - 1 : 0;
         tr->started = 1;
         tr->odd = 0;
         wrapped = 0;
     } else {
         tr->odd ^= 1u;
         p = next_pos(s, t, tr->pos, 1);
-        wrapped = !bass ? p == 0 : p == 0 || (bpart(s, t - TRK_BASS0)->dir == DIR_REV && p == seq_part_len(s, t) - 1);
+        wrapped = !part ? p == 0 : p == 0 || (bpart(s, t - TRK_BASS0)->dir == DIR_REV && p == seq_part_len(s, t) - 1);
     }
     if (wrapped && t == TRK_BAR)
         changed = bar_end(s, 0);
-    if (wrapped && bass)
+    if (wrapped && part)
         auto_mutate(s, t - TRK_BASS0);
-    if (wrapped && !bass)                           /* (the 303s count theirs in auto_mutate) */
+    if (wrapped && !part)                           /* (the 303s count theirs in auto_mutate) */
         tr->bars++;
     if (changed & 1u << TRK_BAR)                     /* the bar's new pattern: its passes from 1 again, as */
         tr->bars = 0;                                /* restart() does for the parts (probability cycles) */
     tr->pos = (uint8_t)p;
     if (o->step)                                     /* first: the step's motion and p-locks, which the note */
         o->step(o->ctx, t, p);                       /* below must hear (a note takes its cutoff as it fires) */
-    if (bass)
+    if (part)
         fire_bass(s, t - TRK_BASS0, p, L, carry, o);
     if (s->ext) {
         tr->to_next = NEVER;                         /* the clock arms the next one */
@@ -386,7 +385,7 @@ static void do_start(seq_t *s, int from_top, const seq_sink_t *o)
 static int prev_pos(seq_t *s, int t, int p)
 {
     seq_track_t *tr = &s->t[t];
-    int len = seq_part_len(s, t), dir = is_bass(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
+    int len = seq_part_len(s, t), dir = is_part(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
     if (p >= len)
         p = len - 1;
     switch (dir & 3) {
@@ -431,10 +430,10 @@ static void do_sync(seq_t *s, const seq_sink_t *o)
         seq_track_t *tr = &s->t[t];
         int len = seq_part_len(s, t), p = tr->pos < len ? tr->pos : len - 1;
         int qt = 24 / TICKS_PER_STEP[part_rate(s, t)], j = (int)(e * (float)qt / (float)q);
-        int first = is_bass(t) && (bpart(s, t - TRK_BASS0)->dir & 3) == DIR_REV ? len - 1 : 0;
+        int first = is_part(t) && (bpart(s, t - TRK_BASS0)->dir & 3) == DIR_REV ? len - 1 : 0;
         if (!tr->started)                            /* (it starts by itself) */
             continue;
-        if (is_bass(t))
+        if (is_part(t))
             bass_release(s, t - TRK_BASS0, o);
         if (on) {                                    /* on to the next quarter: the steps before it unplayed */
             for (j = (int)((float)(ql * qt) / (float)q + 0.5f) - j; --j > 0;) {
@@ -463,7 +462,7 @@ static void do_stop(seq_t *s, const seq_sink_t *o)
 {
     int b, t;
     s->playing = 0;
-    for (b = 0; b < NBASS; b++)
+    for (b = 0; b < NPARTS; b++)
         bass_release(s, b, o);
     for (t = 0; t < NTRACKS; t++)
         s->t[t].to_next = NEVER;
