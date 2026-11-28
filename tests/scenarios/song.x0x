@@ -14,7 +14,7 @@ expect part 0
 turn PRESET 1
 expect ppat0 2
 expect ppat1 1
-expect ppat2 1
+expect ppat5 1
 wait 1000
 shot s01_303a_on_p2.png
 tap HOME
@@ -34,7 +34,7 @@ expect songbar3.0 1
 # bar 3 without 303 B
 turn K1 -1
 tapkey b1
-expect songbar3.3 2
+expect songbar3.6 2
 # bar 2: 303 B three patterns on, P5 (knob 3)
 turn K1 -1
 turn K3 3
@@ -132,4 +132,4 @@ reboot
 expect lanes 1
 expect songlen 3
 expect songbar2.1 5
-expect songbar3.3 2
+expect songbar3.6 2

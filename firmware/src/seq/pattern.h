@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X pattern model: 32 patterns, each holding two 303s and the swing.
+/* X0X pattern model: 32 patterns, each holding five note parts (two 303s, STAB, SUB, PAD) and the swing.
  *
  * Plain data, no pointers, so a pattern copies with an assignment and the project
  * stores the bytes. The UI edits these in place from the main loop while the
@@ -11,7 +11,7 @@
 #define NPAT 32
 #define NSTEPS 64
 /* the note parts, a pattern's lines in track order. The first NBASS of them are the 303 voices */
-enum { PART_303A, PART_303B, NPARTS };
+enum { PART_303A, PART_303B, PART_STAB, PART_SUB, PART_PAD, NPARTS };
 #define NBASS 2                      /* 303 voices: parts 303 A and 303 B */
 
 enum { RATE_16, RATE_16T, RATE_32, RATE_8T, NRATES };      /* step length */
@@ -55,5 +55,6 @@ typedef struct {
 
 static inline int bstep_gate(const bstep_t *s) { return s->flags & BS_GATE_MASK; }
 
-/* default empty pattern: 16 steps, straight, 303 lines empty with TB-3PO defaults */
+/* default empty pattern: 16 steps, straight, every part's line empty with TB-3PO defaults. seed_a and
+ * seed_b seed the two 303s (the other parts' come from seed_a) */
 void pattern_init(pattern_t *p, uint32_t seed_a, uint32_t seed_b);

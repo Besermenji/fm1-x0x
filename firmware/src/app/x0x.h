@@ -16,7 +16,7 @@
 #endif
 #define PROJ_MAGIC 0x50305832u           /* "2X0P" */
 #define SET_FORMAT 1u                    /* the settings' object: stays 1 (a new setting takes a reserved byte) */
-#define DATA_FORMAT 1u                   /* the sound's and the stream's objects: raised when their layout changes */
+#define DATA_FORMAT 2u                   /* the sound's and the stream's objects: raised when their layout changes */
 
 typedef struct {
     uint32_t magic, format;
@@ -25,7 +25,7 @@ typedef struct {
     uint8_t keysound;                    /* a held 303 step sounds: 0 = only when stopped or recording, 1 = always */
     uint8_t autosave_off;                /* 0: save by itself while stopped and idle (ui.c autosave) */
     uint8_t midi_ch[5];                  /* each part's MIDI channel (in and out): 0 = its default, 1-16,
-                                          * 17 = OFF; the first NPARTS used */
+                                          * 17 = OFF; one a part */
     uint8_t out_loud;                    /* 1: the output 6 dB hotter (the codec's full scale) */
     uint8_t usb_full;                    /* 1: USB audio at full level, the MASTER knob for the FM-1's own outputs */
     uint8_t one_core;                    /* 1: the second core stays off (GLO > 2ND CORE, or after it crashed
@@ -38,6 +38,7 @@ typedef struct {
                                           * its default: a saved project loads only if sizeof(settings_t) stays */
 } settings_t;
 typedef char settings_size[(sizeof(settings_t) == 64) ? 1 : -1];
+typedef char midi_ch_fits[(NPARTS <= 5) ? 1 : -1];     /* midi_ch[5] */
 
 /* the song and the motion lanes: one blob, split across OBJ_SONG and OBJ_MOTION */
 typedef struct {

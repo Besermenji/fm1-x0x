@@ -107,11 +107,11 @@ static void guard_apply(void)
 /* mixer: per part Level, Rev send, Dly send, Pan */
 static const x0x_param_t MIX_P[MX_NPARAMS] = {{"LEVEL", 127, 100, 0}, {"REV", 127, 0, 0}, {"DLY", 127, 0, 0},
                                                {"PAN", 127, 64, 0}};
-static const char *const PART_NAMES[NPARTS] = {"303 A", "303 B"};
+static const char *const PART_NAMES[NPARTS] = {"303 A", "303 B", "STAB", "SUB", "PAD"};
 static float mix_level[NPARTS], mix_rev[NPARTS], mix_dly[NPARTS];
 /* pan: a balance law. Centre is full level on both sides (a centred mix is the mono one exactly);
  * turning toward a side fades the other out along a quarter cosine, the near side stays at 1 */
-static float mix_pl[NPARTS] = {1, 1}, mix_pr[NPARTS] = {1, 1};
+static float mix_pl[NPARTS], mix_pr[NPARTS];               /* centre (1) from engine_init */
 
 /* ------------------------------------------------------- command queue --- */
 /* uint32 commands, single producer (main loop) / single consumer (audio ISR):
@@ -142,6 +142,10 @@ static int fx_param_at(int v, int i)
 /* sound_t keeps NVOICES_MAX voices a target: the 303s, the mixer's parts and FX's 16-param voices must fit */
 typedef char voices_fit[(NBASS <= NVOICES_MAX && NPARTS <= NVOICES_MAX &&
                          (FX_NPARAMS + NPARAMS_MAX - 1) / NPARAMS_MAX <= NVOICES_MAX) ? 1 : -1];
+/* a pot's target is its command's type (cq_put): from C_BON up it would be read as a note */
+typedef char targets_fit[(NTARGETS <= C_BON) ? 1 : -1];
+/* a lane's track past MOT_PARTS never plays: the bar's (FX, master) is the last */
+typedef char mot_tracks[(MOT_PARTS == NTRACKS) ? 1 : -1];
 
 int engine_nvoices(int t)
 {
@@ -149,6 +153,7 @@ int engine_nvoices(int t)
     case T_303: return NBASS;
     case T_FX: return (fxbus_nparams() + NPARAMS_MAX - 1) / NPARAMS_MAX;
     case T_MIX: return NPARTS;
+    case T_SYN: return NPARTS;                           /* (voices 2..4: no params until their engines) */
     default: return 1;
     }
 }
@@ -184,6 +189,7 @@ const char *engine_voice_name(int t, int v)
     switch (t) {
     case T_303: return v ? "303 B" : "303 A";
     case T_MIX: return (v >= 0 && v < NPARTS) ? PART_NAMES[v] : "";
+    case T_SYN: return (v >= NBASS && v < NPARTS) ? PART_NAMES[v] : "";
     case T_FX: return "FX";
     case T_MST: return "MASTER";
     default: return "";
@@ -331,17 +337,25 @@ uint32_t eng_host_played;              /* the simulator's tests: sequenced 303 n
 static int s_bon(void *x, int p, int note, int acc, int sl)
 {
     (void)x;
-    if (prob_skip(PART_303A + p)) {                   /* skipped: a rest */
-        bass303_note_off(&b303[p]);
+    if (prob_skip(p)) {                               /* skipped: a rest */
+        if (p < NBASS)
+            bass303_note_off(&b303[p]);
         return 0;
     }
+    if (p >= NBASS)
+        return 1;                                     /* no voice yet: it still goes out (NOTES OUT) */
 #ifdef X0X_HOST
     eng_host_played++;
 #endif
     bass303_note_on(&b303[p], note, acc, sl);
     return 1;
 }
-static void s_boff(void *x, int p) { (void)x; bass303_note_off(&b303[p]); }
+static void s_boff(void *x, int p)
+{
+    (void)x;
+    if (p < NBASS)
+        bass303_note_off(&b303[p]);
+}
 static void s_midi(void *x, uint8_t st, uint8_t d1, uint8_t d2)
 {
     uint32_t cin = st >= 0xF0 ? 0x0Fu : (uint32_t)(st >> 4);
@@ -380,8 +394,9 @@ static void mot_apply(void *x, int t, int v, int i, int val)
 int engine_motion_part(int t, int v)
 {
     switch (t) {
-    case T_303: return PART_303A + (v & 1);
-    case T_MIX: return v < NPARTS ? v : TRK_BAR;
+    case T_303: return v < NBASS ? PART_303A + v : TRK_BAR;
+    case T_MIX:
+    case T_SYN: return v < NPARTS ? v : TRK_BAR;
     case T_PROB: return (v >> 4) < NPARTS ? v >> 4 : TRK_BAR;
     default: return TRK_BAR;                      /* FX, master: the bar */
     }
@@ -397,7 +412,7 @@ static const seq_sink_t SINK = {s_bon, s_boff, s_midi, s_step, 0};
  * knob). Out: the main loop sends what is changed by hand, the ISR what the lanes play (ALL), notes first. */
 static const uint8_t BASS_CC[BASS303_NPARAMS] = {16, 17, 18, 19, 20, 21, 24, 25, 22, 26, 23, 27};
 static const uint8_t MIX_CC[MX_NPARAMS] = {7, 91, 93, 10};   /* a part's level, sends, pan */
-#define MIX_LEVEL_CC 102                                /* MIX MIDI CH: the parts' levels, 102-103 */
+#define MIX_LEVEL_CC 102                                /* MIX MIDI CH: the parts' levels, 102-106 */
 static const struct { uint8_t cc, t, v, i; } MIXCH_MAP[] = {   /* MIX MIDI CH; the aliases last */
     {16, T_FX, 0, FX_DRIVE},       {17, T_MST, 0, MST_COMP1},    {19, T_MST, 0, MST_DJF},
     {71, T_MST, 0, MST_RESO},      {20, T_FX, 0, FX_RV_DECAY},   {21, T_FX, 0, FX_RV_TONE},
@@ -436,7 +451,7 @@ int engine_cc_param(int role, int cc, int *t, int *v, int *i)
                 p = (int)k;
         *i = p;
         return p >= 0;
-    default:
+    case CC_ROLE_MIX:
         if (cc >= MIX_LEVEL_CC && cc < MIX_LEVEL_CC + NPARTS) {
             *t = T_MIX;
             *v = cc - MIX_LEVEL_CC;
@@ -451,6 +466,8 @@ int engine_cc_param(int role, int cc, int *t, int *v, int *i)
                 return 1;
             }
         return 0;
+    default:                                              /* a part with no voice yet */
+        return 0;
     }
 }
 
@@ -462,10 +479,13 @@ int engine_cc_of(int t, int v, int i, int *role)
         *role = v;
         return v >= 0 && v < NPARTS && i >= 0 && i < MX_NPARAMS ? MIX_CC[i] : -1;
     case T_303:
-        *role = PART_303A + (v & 1);
-        return i >= 0 && i < BASS303_NPARAMS ? BASS_CC[i] : -1;
+        *role = PART_303A + v;
+        return v >= 0 && v < NBASS && i >= 0 && i < BASS303_NPARAMS ? BASS_CC[i] : -1;
+    case T_SYN:
+        *role = v;
+        return -1;                                        /* (no voice's knobs yet) */
     default:
-        *role = NPARTS;
+        *role = CC_ROLE_MIX;
         for (k = 0; k < MIXCH_SENT; k++)
             if (MIXCH_MAP[k].t == t && MIXCH_MAP[k].v == v && MIXCH_MAP[k].i == i)
                 return MIXCH_MAP[k].cc;
@@ -487,7 +507,7 @@ static void cc_put(int ch, int cc, int val, int isr)
     else
         plat_midi_out_main(pkt);
 }
-/* a parameter's CC out, on its part's channel or MIX MIDI CH (a part's level also on MIX MIDI CH's 102-103):
+/* a parameter's CC out, on its part's channel or MIX MIDI CH (a part's level also on MIX MIDI CH's 102-106):
  * the packets sent, 0 none */
 static int cc_out(int t, int v, int i, int val, uint32_t *key, int isr)
 {
@@ -532,7 +552,7 @@ static void cc_motion(int t, int v, int i, int val)    /* ISR */
     int n;
     if (cc_mode != CC_OUT_ALL || cc_lanes_sent + (t == T_MIX && i == MX_LEVEL ? 2 : 1) > CC_LANES_BLOCK ||
         plat_midi_out_room() < CC_ROOM + 2)
-        return;                                         /* (a level goes out twice: its part's 7 and 102-103) */
+        return;                                         /* (a level goes out twice: its part's 7 and 102-106) */
     n = cc_out(t, v, i, val, &key, 1);
     if (n) {
         cc_lanes_sent = (uint8_t)(cc_lanes_sent + n);
@@ -651,7 +671,8 @@ static void midi_in(uint32_t pkt)
     }
     if (ty == 0x90 && d2 == 0)
         ty = 0x80;
-    for (k = 0; k < NBASS; k++)                         /* the 303s: overlapping notes slide */
+    for (k = 0; k < NBASS; k++)                         /* the 303s: overlapping notes slide (the other
+                                                         * parts have no voice yet: their notes are dropped) */
         if (seq.ch[TRK_BASS0 + k] == ch) {
             if (ty == 0x90) {
                 bass303_note_on(&b303[k], d1, d2 >= 100, bass_held[k] != 0);
@@ -671,7 +692,7 @@ static void drain(void)
     while (r != cq_w) {
         uint32_t c = cq[r % CQ], type = c >> 28, a = (c >> 20) & 0xFFu, b = (c >> 12) & 0xFFu, v = c & 0xFFFu;
         r++;
-        if (type < 8u)
+        if (type < (uint32_t)C_BON)
             apply_param((int)type, (int)a, (int)b, (int)v);
         else if (type == C_BON && a < NBASS)
             bass303_note_on(&b303[a], (int)b, (int)(v & 1u), (int)((v >> 1) & 1u));
@@ -728,8 +749,7 @@ __attribute__((noinline)) static void add_glide(float *dst, const float *src, gl
 }
 /* each part's gains: dry left and right, its reverb and delay sends */
 enum { GL_L, GL_R, GL_REV, GL_DLY, GL_N };
-static glide_t mix_glide[NPARTS][GL_N] = {{{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}},
-                                          {{-1, 0}, {-1, 0}, {-1, 0}, {-1, 0}}};
+static glide_t mix_glide[NPARTS][GL_N];                    /* never used (cur -1) from engine_init */
 static void mix_targets(int p, float g)                     /* g: the part level */
 {
     glide_set(&mix_glide[p][GL_L], g * mix_pl[p]);
@@ -895,7 +915,13 @@ void engine_init(pattern_t *patterns, song_t *song, lane_t *lanes, const sound_t
     mot.apply = mot_apply;
     mot_base_snd = base;
     for (p = 0; p < NPARTS; p++) {
+        int g;
         mix_level[p] = 1.0f;
         mix_rev[p] = mix_dly[p] = 0.0f;
+        mix_pl[p] = mix_pr[p] = 1.0f;
+        for (g = 0; g < GL_N; g++) {
+            mix_glide[p][g].cur = -1.0f;
+            mix_glide[p][g].tgt = 0.0f;
+        }
     }
 }

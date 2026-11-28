@@ -367,7 +367,7 @@ int project_load(void)
 
 void project_apply_io(void)
 {
-    static const uint8_t DEF[NPARTS] = {1, 2};       /* 303s 2 / 3 */
+    static const uint8_t DEF[NPARTS] = {1, 2, 3, 4, 5};   /* channels 2-6 (never 10: the TR-8S's patterns) */
     int p;
     seq.send_clock = proj.set.clk_out;
     seq.send_notes = proj.set.notes_out;

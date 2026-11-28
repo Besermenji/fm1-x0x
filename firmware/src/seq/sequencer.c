@@ -20,7 +20,8 @@ void seq_init(seq_t *s, pattern_t *patterns)
     s->ext_bpm = 125.0f;
     s->send_clock = 1;
     {
-        static const uint8_t CH[NTRACKS] = {1, 2, SEQ_CH_OFF};   /* 303s 2 / 3; the bar: none */
+        /* the parts on channels 2-6; the bar: none */
+        static const uint8_t CH[NTRACKS] = {1, 2, 3, 4, 5, SEQ_CH_OFF};
         for (i = 0; i < NTRACKS; i++)
             s->ch[i] = CH[i];
     }

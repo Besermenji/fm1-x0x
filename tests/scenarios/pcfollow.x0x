@@ -13,8 +13,8 @@ expect cue 0
 expect pcsel 0
 # PC IN CH 10 (GLO: the row after MIX MIDI CH)
 tap GLO
-turn SELECT 6
-expect listsel 7
+turn SELECT 9
+expect listsel 10
 turn ALGO 10
 expect pcch 10
 shot pc01_glo_pc_in_ch.png
@@ -26,7 +26,7 @@ expect pattern 1
 expect cue 0
 # PATTERN (past the PC MAP header and the PC row): PC 112 -> P2
 turn SELECT 2
-expect listsel 10
+expect listsel 13
 turn ALGO 2
 expect pcmap112 2
 shot pc02_pc_map.png
@@ -122,7 +122,7 @@ tap PLAY
 wait 100
 # the PERF test plays three patterns of its own: a PC during it changes nothing, and the test ends
 tap GLO
-turn SELECT 18
+turn SELECT 21
 tap SEL
 expect view 7
 tap SEL

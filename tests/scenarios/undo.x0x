@@ -53,7 +53,7 @@ expect gate0.8 0
 expect gate0.12 1
 # FACTORY RESET (GLO, the eighteenth row, asks) can be undone too
 tap GLO
-turn SELECT 17
+turn SELECT 20
 tap SEL
 tap SEL
 wait 600

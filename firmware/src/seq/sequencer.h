@@ -10,8 +10,8 @@
  *     }
  * so a step lands on its exact sample, and engine code never sees time.
  *
- * Two parts, each with its own step counter (lengths and rates may differ):
- * 303 A, 303 B. Each part plays its own
+ * Five note parts, each with its own step counter (lengths and rates may differ):
+ * 303 A, 303 B, STAB, SUB, PAD. Each part plays its own
  * pattern (ppat[part]); track t is part t. After them a silent track, the bar (TRK_BAR): 16
  * steps of 1/16, forward, always. It fires first at every step, and its wrap is the bar's end:
  * cued patterns (or the next one of a chain, or the song's next bar) start then, and a part
@@ -75,7 +75,7 @@ static inline void prob_cond(int k, int *a, int *b)
     *a = k + 1;
     *b = n;
 }
-#define SONG_REP(b) (((b)->mute >> 5) + 1)    /* a bar plays 1-8 times: mute's bits 5-7 (the parts use 0-2) */
+#define SONG_REP(b) (((b)->mute >> 5) + 1)    /* a bar plays 1-8 times: mute's bits 5-7 (the parts use 0-4) */
 typedef struct {
     uint8_t pat[NTRACKS];             /* each part's pattern, then the bar's */
     uint8_t mute;                     /* bit p = part p muted */

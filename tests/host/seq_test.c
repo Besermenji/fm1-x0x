@@ -876,6 +876,110 @@ static void test_transport_batch(void)
     printf("  batched transport ordering: checked\n");
 }
 
+/* all five note parts: each at its own length, rate and direction, every one switched on the bar (still 16
+ * steps of 1/16); a step that does not sound (here every PAD step) sends no note on its part's channel; the
+ * song's mute bits 0-4 beside its REPEAT in bits 5-7 */
+static int five_on(void *x, int p, int n, int acc, int sl)
+{
+    (void)x;
+    log_ev(E_ON, p, n, acc, sl);
+    return p != PART_PAD;
+}
+static void five_off(void *x, int p) { (void)x; log_ev(E_OFF, p, 0, 0, 0); }
+static void run_five(uint32_t samples)
+{
+    static const seq_sink_t F = {five_on, five_off, s_midi, 0, 0};
+    while (samples) {
+        uint32_t n = samples < 256 ? samples : 256;
+        seq_advance(&S, 0, &F);
+        while (n) {
+            uint32_t k = seq_until_event(&S, n);
+            now += k;
+            seq_advance(&S, k, &F);
+            n -= k;
+            samples -= k;
+        }
+    }
+}
+static void test_five_parts(void)
+{
+    static const int LEN[NPARTS] = {16, 16, 12, 5, 7};
+    static const int RATE[NPARTS] = {RATE_16, RATE_32, RATE_16T, RATE_8T, RATE_16};
+    static const int DIR[NPARTS] = {DIR_FWD, DIR_FWD, DIR_REV, DIR_FWD, DIR_PINGPONG};
+    static const int IN_2_BARS[NPARTS] = {32, 64, 48, 24, 32};
+    static song_t sg;
+    double bar = 44100.0 * 60.0 / 120.0 * 4.0;
+    int i, p, k, n, first[NPARTS], offs[16] = {0}, ons[16] = {0};
+    reset();
+    S.bpm = 120.0f;
+    S.send_notes = 1;
+    CHECK(NTRACKS == 6 && TRK_BAR == 5, "five parts and the bar");
+    for (i = 0; i < 2; i++)
+        for (p = 0; p < NPARTS; p++) {
+            bpart_t *bp = &P[i].part[p];
+            bp->len = (uint8_t)LEN[p];
+            bp->rate = (uint8_t)RATE[p];
+            bp->dir = (uint8_t)DIR[p];
+            for (k = 0; k < LEN[p]; k++)
+                bp->step[k] = (bstep_t){(uint8_t)(24 + 12 * p + 24 * i + k), G_NOTE};
+        }
+    seq_start(&S);
+    run_five((uint32_t)(2 * bar) - 1);
+    for (p = 0; p < NPARTS; p++) {
+        for (i = 0, n = 0, first[p] = -1; (i = find(E_ON, p, i)) >= 0; i++, n++)
+            if (first[p] < 0)
+                first[p] = evs[i].b;
+        CHECK(n == IN_2_BARS[p], "part %d: %d notes in two bars, want %d", p, n, IN_2_BARS[p]);
+    }
+    CHECK(first[PART_STAB] == 24 + 24 + 11, "STAB plays in reverse: its last step first (%d)", first[PART_STAB]);
+    /* NOTES OUT, channels 2-6: the PAD's steps did not sound, so nothing on its channel */
+    for (i = 0; (i = find(E_MIDI, -1, i)) >= 0; i++)
+        if ((evs[i].a & 0xF0) == 0x90 && evs[i].c)
+            ons[evs[i].a & 15]++;
+        else if ((evs[i].a & 0xF0) == 0x80 || (evs[i].a & 0xF0) == 0x90)
+            offs[evs[i].a & 15]++;
+    for (p = 0; p < NPARTS; p++)
+        CHECK(p == PART_PAD ? !ons[p + 1] && !offs[p + 1] : ons[p + 1] == IN_2_BARS[p],
+              "channel %d: %d note-ons, %d offs", p + 2, ons[p + 1], offs[p + 1]);
+    CHECK(!ons[9] && !ons[0], "nothing on channel 10 (the TR-8S's patterns) or the mixer's");
+    /* a cue: every part and the bar switch together on the bar's end */
+    seq_cue(&S, 1);
+    nev = 0;
+    run_five((uint32_t)bar + 2);
+    for (p = 0; p < NTRACKS; p++)
+        CHECK(S.ppat[p] == 1, "track %d on pattern 2 after the bar", p);
+    seq_stop(&S);
+    nev = 0;
+    run_five(1);
+    for (p = 0; p < NPARTS; p++)
+        CHECK(!S.t[p].sounding, "part %d let go at Stop", p);
+    /* the song: five mute bits and REPEAT 3 in one byte */
+    reset();
+    S.bpm = 120.0f;
+    S.song = &sg;
+    sg.len = 2;
+    for (p = 0; p < NTRACKS; p++) {
+        sg.bar[0].pat[p] = (uint8_t)p;
+        sg.bar[1].pat[p] = 9;
+    }
+    sg.bar[0].mute = (uint8_t)(0x1F | 2 << 5);
+    sg.bar[1].mute = 1u << PART_PAD;
+    S.song_on = 1;
+    S.song_start = 0;
+    CHECK(SONG_REP(&sg.bar[0]) == 3, "REPEAT beside five mutes: %d", SONG_REP(&sg.bar[0]));
+    seq_start(&S);
+    run(1);
+    for (p = 0; p < NPARTS; p++)
+        CHECK(seq_part_muted(&S, p) && S.ppat[p] == p, "bar 1: part %d muted on its own pattern", p);
+    CHECK(S.ppat[TRK_BAR] == TRK_BAR, "bar 1: the bar's pattern");
+    run((uint32_t)(2 * bar));
+    CHECK(S.song_pos == 0, "bar 1 plays three times");
+    run((uint32_t)bar);
+    CHECK(S.song_pos == 1 && seq_part_muted(&S, PART_PAD) && !seq_part_muted(&S, PART_STAB) && S.ppat[PART_SUB] == 9,
+          "then bar 2, PAD alone muted");
+    printf("  five parts: rates, directions, the bar, NOTES OUT, the song: checked\n");
+}
+
 int main(void)
 {
     test_step_timing();
@@ -893,6 +997,7 @@ int main(void)
     test_ext_cue_together();
     test_ext_tempo_steady();
     test_transport_batch();
+    test_five_parts();
 #ifdef REF_TB3PO
     test_tb3po_matches_reference();
 #endif

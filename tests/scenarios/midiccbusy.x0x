@@ -5,7 +5,7 @@ wait 300
 tap GLO
 turn SELECT 1
 turn ALGO 1
-turn SELECT 3
+turn SELECT 6
 turn ALGO 2
 tap GLO
 wait 100

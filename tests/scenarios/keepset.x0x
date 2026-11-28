@@ -14,7 +14,7 @@ turn ALGO -1
 expect clkoutset 1
 turn SELECT 2
 turn ALGO 3
-turn SELECT 4
+turn SELECT 7
 turn ALGO 10
 expect pcch 10
 midi C9 70 00
@@ -42,7 +42,7 @@ expect pcmap112 2
 param 3 0 8 99
 tap SAVE
 wait 1500
-dataformat 2
+dataformat 1
 reboot
 wait 300
 expect sound3.0.8 20

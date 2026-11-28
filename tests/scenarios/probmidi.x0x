@@ -17,7 +17,7 @@ tapkey w12
 tapkey w13
 tapkey w14
 tapkey w15
-lanefill 4 0 0 50 50
+lanefill 5 0 0 50 50
 # GLO > NOTES OUT on (the second row)
 tap GLO
 turn SELECT 1

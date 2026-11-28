@@ -23,9 +23,10 @@ static uint8_t WHITE_KEY[16], BLACK_KEY[11];
 
 enum { V_HOME, V_PART, V_GEN, V_FX, V_MIX, V_GLO, V_SONG, V_PERF, V_SEQ, NVIEWS };
 static const char *const VIEW_N[NVIEWS] = {"HOME", "", "TB-3PO", "FX", "MIX", "GLOBAL", "SONG", "PERF", "SEQ"};
-static const uint16_t PART_COL[NPARTS] = {RGB(130, 240, 90), RGB(70, 205, 255)};
-static const char *const PART_N[NPARTS] = {"303A", "303B"};
-static const char *const PART_S[NPARTS] = {"303A", "303B"};   /* 4 chars: lane labels */
+static const uint16_t PART_COL[NPARTS] = {RGB(130, 240, 90), RGB(70, 205, 255), RGB(255, 110, 200),
+                                          RGB(180, 130, 255), RGB(255, 205, 80)};
+static const char *const PART_N[NPARTS] = {"303A", "303B", "STAB", "SUB", "PAD"};
+static const char *const PART_S[NPARTS] = {"303A", "303B", "STAB", "SUB", "PAD"};   /* 4 chars: lane labels */
 
 /* overlays drawn over the main area */
 enum { O_NONE, O_LIST, O_ASK };
@@ -37,7 +38,7 @@ typedef struct {
     uint8_t page[NVIEWS][NPARTS];
     uint8_t spage;                     /* the 16 steps the white keys show: 0 = 1-16 .. 3 = 49-64 */
     uint8_t pbank;                     /* the 16 patterns HOME's white keys choose: 0 = 1-16, 1 = 17-32 */
-    uint8_t mixsel;                    /* MIX's PARTS: the part the knobs set (black keys 1-2) */
+    uint8_t mixsel;                    /* MIX's PARTS: the part the knobs set (black keys 1-5) */
     int8_t oct;
     uint8_t rec;
     uint8_t freeplay[NPARTS];          /* SEQ > FREE PLAY: the keys play the 303, nothing written (not saved) */
@@ -116,9 +117,9 @@ static pattern_t *cur_pat(void) { return pat_of(ui.part); }    /* the pattern th
 static int part_view(void) { return ui.view == V_PART || ui.view == V_SEQ || ui.view == V_GEN; }
 static int steps_view(void) { return ui.view == V_PART || ui.view == V_SEQ; }   /* the keys are the part's steps */
 static song_t *song(void) { return &proj.arr.song; }
-static int is_303(void) { return ui.part == PART_303A || ui.part == PART_303B; }
-static int bidx(void) { return ui.part == PART_303B ? 1 : 0; }
-static int kbd_on(void) { return is_303() && (ui.rec || ui.freeplay[bidx()]); }   /* the keys a keyboard */
+static int is_303(void) { return ui.part < NBASS; }   /* a 303: it has the sound pages */
+static int bidx(void) { return ui.part; }             /* the part on screen: its line, its keyboard state */
+static int kbd_on(void) { return ui.rec || ui.freeplay[bidx()]; }   /* the keys a keyboard */
 static uint8_t kbd_held_note[NPARTS];
 static int held_note_of(const bpart_t *bp, int s);
 static void sp_step(int s);                   /* a step put on / off, to a screen reader */
@@ -217,7 +218,8 @@ static const x0x_param_t ACT_P[] = {
 };
 static const x0x_param_t STALLS_P = {"STALLS", 1, 0, ONOFF_N};
 static const x0x_param_t MIDICH_P[NPARTS] = {   /* 0 = OFF (no notes in or out), 1-16 */
-    {"303A MIDI CH", 16, 2, 0}, {"303B MIDI CH", 16, 3, 0}};
+    {"303A MIDI CH", 16, 2, 0}, {"303B MIDI CH", 16, 3, 0}, {"STAB MIDI CH", 16, 4, 0},
+    {"SUB MIDI CH", 16, 5, 0}, {"PAD MIDI CH", 16, 6, 0}};
 static const char *const OUT_N[] = {"NORMAL", "LOUD"};
 static const x0x_param_t OUT_P = {"OUTPUT", 1, 0, OUT_N};
 static const char *const USBA_N[] = {"FOLLOWS KNOB", "FULL"};
@@ -236,9 +238,11 @@ static const x0x_param_t SREP_P = {"REPEAT", 7, 0, 0};    /* the bar plays 1-8 t
 static const char *const BATT_N[] = {"EMPTY", "1/3", "2/3", "FULL", "USB POWER", "..."};
 static const x0x_param_t BATT_P = {"BATTERY", 5, 0, BATT_N};   /* read only (plat_battery) */
 static const x0x_param_t SONG_P[] = {
-    {"303A", NPAT - 1, 0, 0}, {"303B", NPAT - 1, 0, 0}, {"PAT", NPAT - 1, 0, 0},   /* PAT: the bar's (swing, FX) */
+    {"303A", NPAT - 1, 0, 0}, {"303B", NPAT - 1, 0, 0}, {"STAB", NPAT - 1, 0, 0}, {"SUB", NPAT - 1, 0, 0},
+    {"PAD", NPAT - 1, 0, 0}, {"PAT", NPAT - 1, 0, 0},   /* (track order) PAT: the bar's (swing, FX) */
     {"LENGTH", NSONG, 0, 0},
 };
+typedef char song_p_fits[(sizeof SONG_P / sizeof SONG_P[0] == NTRACKS + 1) ? 1 : -1];
 
 /* the song's bar k exists from here on: a new bar repeats the one before (the first: what plays) */
 static void song_fill(int k)
@@ -495,14 +499,20 @@ static int in_pattern(pref_t r)
 static const char *pref_name(pref_t r)
 {
     static const char *const MIXN[NPARTS][MX_NPARAMS] = {{"303 A", "A REV", "A DLY", "A PAN"},
-                                                         {"303 B", "B REV", "B DLY", "B PAN"}};
-    static const char *const PATN[4][2] = {{"A LEN", "B LEN"}, {"A RATE", "B RATE"}, {"A DIR", "B DIR"},
-                                           {"A TRANSP", "B TRANSP"}};
+                                                         {"303 B", "B REV", "B DLY", "B PAN"},
+                                                         {"STAB", "STAB REV", "STAB DLY", "STAB PAN"},
+                                                         {"SUB", "SUB REV", "SUB DLY", "SUB PAN"},
+                                                         {"PAD", "PAD REV", "PAD DLY", "PAD PAN"}};
+    static const char *const PATN[4][NPARTS] = {
+        {"A LEN", "B LEN", "STAB LEN", "SUB LEN", "PAD LEN"},
+        {"A RATE", "B RATE", "STAB RATE", "SUB RATE", "PAD RATE"},
+        {"A DIR", "B DIR", "STAB DIR", "SUB DIR", "PAD DIR"},
+        {"A TRANSP", "B TRANSP", "STAB TRANSP", "SUB TRANSP", "PAD TRANSP"}};
     static const char *const CHN[MX_NPARAMS] = {"LEVEL", "REV", "DLY", "PAN"};
     const x0x_param_t *d = pref_desc(r);
     static const char *const SEQN[4] = {"LENGTH", "RATE", "DIRECTION", "TRANSP"};
     if (r.kind >= R_BLEN && r.kind <= R_BTRANS)       /* SEQ: the part's own; a list elsewhere: whose */
-        return ui.view == V_SEQ ? SEQN[r.kind - R_BLEN] : PATN[r.kind - R_BLEN][r.a & 1];
+        return ui.view == V_SEQ ? SEQN[r.kind - R_BLEN] : PATN[r.kind - R_BLEN][r.a % NPARTS];
     if (r.kind == R_ENG && r.a == T_MIX && ui.view == V_MIX && r.c < MX_NPARAMS)
         return CHN[r.c];                               /* MIX's PARTS: the picked part's */
     if (r.kind == R_ENG && r.a == T_MIX && r.b < NPARTS && r.c < MX_NPARAMS)
@@ -716,10 +726,12 @@ static void build_pages(void)
         add_page("SEQUENCE", PR(R_BLEN, b, 0, 0), PR(R_BRATE, b, 0, 0), PR(R_BDIR, b, 0, 0), PR(R_BTRANS, b, 0, 0));
         pg_grp = GR_NONE;                              /* (not the part's pattern's: no P1 in its name) */
         add_page("KEYS", PR(R_FREEPLAY, b, 0, 0), NONE, NONE, NONE);
-        add_page("GROOVE", PR(R_SWING, 0, 0, 0), NONE, NONE, NONE);   /* the bar's: both parts' */
+        add_page("GROOVE", PR(R_SWING, 0, 0, 0), NONE, NONE, NONE);   /* the bar's: every part's */
         break;
     case V_PART:                                       /* the part's sound */
         pg_grp = GR_SOUND;
+        if (!is_303())
+            break;                                     /* (no voice yet: no knobs) */
         add_page("TONE", PR(R_ENG, T_303, b, BASS303_CUTOFF), PR(R_ENG, T_303, b, BASS303_RESO),
                  PR(R_ENG, T_303, b, BASS303_ENVMOD), PR(R_ENG, T_303, b, BASS303_DECAY));
         add_page("VOICE", PR(R_ENG, T_303, b, BASS303_ACCENT), PR(R_ENG, T_303, b, BASS303_WAVE),
@@ -996,7 +1008,7 @@ static const char *const BTN_LABEL[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GL
 
 static int help_lines(int b, const char *l[HELP_LINES])
 {
-    int n = 0, gen = ui.view == V_GEN, kbd = is_303() && ui.rec;
+    int n = 0, gen = ui.view == V_GEN, kbd = ui.rec;
 #define L(s) (l[n++] = (s))
     switch (b) {
     case B_FX: L("THE EFFECTS: REVERB, DELAY,"); L("TAPE AND MASTER DRIVE"); L("AGAIN: THE NEXT PAGE"); break;
@@ -1009,7 +1021,8 @@ static int help_lines(int b, const char *l[HELP_LINES])
     case B_LFO:
         L("THE MIXER AND THE MASTER"); L("AGAIN: THE NEXT PAGE");
         if (ui.view == V_MIX) L("HOME + BLACK KEY: MUTE");
-        if (is_303()) { L("HOLD + KEY: A SLIDE"); if (kbd) L("HOLD + OCT: A TIE"); }
+        L("HOLD + KEY: A SLIDE");
+        if (kbd) L("HOLD + OCT: A TIE");
         break;
     case B_EDIT: L("THE PART'S SOUND"); L("AGAIN: THE NEXT PAGE"); L("HOLD A STEP + KNOB: P-LOCK");
         L("HOLD A STEP + SELECT: ITS CHANCE"); break;
@@ -1037,7 +1050,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         break;
     case B_PLAY: L("START / STOP"); L("HOME + PLAY: REDO"); break;
     case B_REC:
-        L("RECORD ON / OFF:"); L(is_303() ? "THE KEYS PLAY AND WRITE NOTES" : "KNOB MOVES");
+        L("RECORD ON / OFF:"); L("THE KEYS PLAY AND WRITE NOTES");
         L("HOME + REC: UNDO"); L("SAVE + REC: CLEAR PART");
         break;
     case B_OCTDN:
@@ -1047,7 +1060,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         else if (ui.view == V_HOME || ui.view == V_SONG) L(b == B_OCTUP ? "PATTERNS 17-32" : "PATTERNS 1-16");
         else {
             L(b == B_OCTUP ? "THE NEXT 16 STEPS" : "THE 16 STEPS BEFORE"); L("PAGES: 1-16 17-32 33-48 49-64");
-            if (is_303()) L("HOLDING A STEP: ITS OCTAVE");
+            L("HOLDING A STEP: ITS OCTAVE");
         }
         break;
     default: break;
@@ -1101,6 +1114,7 @@ static void help_tick(uint32_t btn, uint32_t keys)
  * two quiet moments (UNDO_QUIET ms with nothing touched or held), or a whole recording pass. */
 #define UNDO_QUIET 400u
 #define UNDO_OFF __builtin_offsetof(project_t, sound)
+typedef char undo_region_fits[(sizeof(project_t) - UNDO_OFF <= 65535u) ? 1 : -1];   /* undo.c: u16 offsets */
 static undo_t undo X0X_POOL;
 static uint8_t undo_shadow[sizeof(project_t) - UNDO_OFF] X0X_POOL;
 static uint8_t undo_lanes;             /* the last undo / redo touched the knob motion */
@@ -1212,8 +1226,8 @@ static void save_project(void)
  * sound, 1 s to settle and 3 s measured each, and keeps the table; then it puts back the project's
  * patterns, sound, tempo, mutes, chain and song mode. The project itself is never written. */
 static const char *const PT_N[3] = {"ONE 303", "BOTH 303S", "WORST CASE"};
-static pattern_t perf_bench[3];
-static sound_t perf_snd;
+static pattern_t perf_bench[3] X0X_POOL;
+static sound_t perf_snd X0X_POOL;
 
 static void perf_window(int force)
 {
@@ -2197,7 +2211,7 @@ static void button_tap(int b)
             break;
         }
         ui.rec = !ui.rec;
-        if (ui.rec && is_303())
+        if (ui.rec)
             ui.wpos[bidx()] = 0;
         say(ui.rec ? "RECORD ON: KEYS + KNOBS" : "RECORD OFF", 0);
         break;
@@ -2220,10 +2234,6 @@ static void button_tap(int b)
             set_view(V_PART);
         break;
     case B_ARP:
-        if (!is_303()) {
-            warn("TB-3PO: PICK 303A OR 303B", 0);
-            break;
-        }
         if (ui.view == V_GEN && ui.overlay == O_NONE)  /* the generator; again: its next page */
             *page_of(V_GEN) = (uint8_t)((cur_page() + 1) % pg.n);
         else
@@ -2264,7 +2274,7 @@ static void button_tap(int b)
             ui.pbank = (uint8_t)up;
             say(up ? "COPY TO P17-32" : "COPY TO P1-16", 0);
             ui.help = 0;
-        } else if (steps_view() && is_303() && !ui.rec && ui.held_step >= 0) {   /* a held step: its octave */
+        } else if (steps_view() && !ui.rec && ui.held_step >= 0) {   /* a held step: its octave */
             held_note_by(up ? 12 : -12);
         } else if (ui.view == V_GEN) {
             bpart_t *bp = &cur_pat()->part[bidx()];
@@ -2428,8 +2438,6 @@ static void input(void)
         } else {
             int p = ui.part + (e > 0 ? 1 : -1);
             ui.part = (uint8_t)(p < 0 ? 0 : p >= NPARTS ? NPARTS - 1 : p);
-            if (ui.view == V_GEN && !is_303())         /* TB-3PO is a 303's */
-                set_view(V_PART);
             build_pages();
             if (ui.view == V_MIX) {                   /* MIX follows: that part, on PARTS */
                 ui.mixsel = ui.part;
@@ -2456,7 +2464,7 @@ static void input(void)
             lock_turn(pg.r[cur_page()][i], e, EN_K1 + (int)i);
             continue;
         }
-        if (ui.view == V_SEQ && is_303() && ui.held_step >= 0) {     /* SEQ, a held step's knobs edit it */
+        if (ui.view == V_SEQ && ui.held_step >= 0) {     /* SEQ, a held step's knobs edit it */
             bpart_t *bp = &cur_pat()->part[bidx()];
             bstep_t *st = &bp->step[ui.held_step];
             ui.step_edited = 1;
@@ -3594,7 +3602,7 @@ static uint16_t footer_text(const char **a, const char **b, const char **c)
         *a = ui.gen_stale[bidx()] ? "OCT+: NEW LINE *" : "OCT+: NEW LINE";
         *b = "OCT-: MUTATE";
         return ui.gen_stale[bidx()] ? C_WHITE : C_AMB;
-    } else if (is_303() && ui.rec) {
+    } else if (ui.rec) {
         *a = "KEYS WRITE NOTES";
         *b = "ENV+OCT: REST";
         *c = "LFO+OCT: TIE";
@@ -3602,13 +3610,10 @@ static uint16_t footer_text(const char **a, const char **b, const char **c)
         *a = "FREE PLAY: KEYS PLAY";
         *b = "OCT: OCTAVE";
         *c = "REC: WRITE";
-    } else if (is_303()) {
+    } else {
         *a = "PRESS: ON";
         *b = "TAP: OFF";
         *c = "HOLD + KNOBS: EDIT";
-    } else {
-        *a = "STEP + 1-8: PIN A SLICE";                /* (1-8 play the slices numbered above) */
-        *b = "9 REV 10 HALF 11 STUT";
     }
     return C_DIM;
 }
@@ -3715,7 +3720,7 @@ static void knob_tag(char *t)
     const char *ti = pg.title[cur_page()];
     if (lock_step() >= 0)
         put_i(put_s(put_s(t, PART_N[ui.part]), " P-LOCK STEP "), lock_step() + 1);
-    else if (ui.view == V_SEQ && is_303() && ui.held_step >= 0)
+    else if (ui.view == V_SEQ && ui.held_step >= 0)
         put_i(put_s(put_s(t, PART_N[ui.part]), " STEP "), ui.held_step + 1);
     else if (ui.view == V_MIX && cur_page() == 0)
         put_s(put_s(t, "PARTS: "), PART_N[ui.mixsel]);
@@ -3764,7 +3769,7 @@ static void draw_knobs(void)
         }
     }
     draw_footer();
-    if (ui.view == V_SEQ && is_303() && ui.held_step >= 0) {     /* SEQ: the held step's own knobs */
+    if (ui.view == V_SEQ && ui.held_step >= 0) {     /* SEQ: the held step's own knobs */
         static const char *const SN[4] = {"NOTE", "GATE", "ACCENT", "SLIDE"};
         static const char *const G[3] = {"REST", "NOTE", "TIE"};
         const bpart_t *bp = &cur_pat()->part[bidx()];
@@ -3889,7 +3894,7 @@ static void leds(void)
             }
         } else if (ui.view == V_MIX || ui.view == V_FX) {
             /* the master and the effects: the keys have nothing to choose */
-        } else if (is_303() && !kbd_on()) {           /* notes bright, ties dim */
+        } else if (!kbd_on()) {                       /* notes bright, ties dim */
             const bpart_t *bp = &cur_pat()->part[bidx()];
             int ph = eng_step[TRK_BASS0 + bidx()];
             for (i = 0; i < 16; i++) {
@@ -3901,7 +3906,7 @@ static void leds(void)
                 else if (g == G_TIE)
                     d |= 1u << WHITE_KEY[i];
             }
-        } else if (is_303()) {                        /* the keyboard: its Cs dim, to find your place */
+        } else {                                      /* the keyboard: its Cs dim, to find your place */
             for (i = 0; i < NKEYS; i++)
                 if (i % 12u == 7u)                    /* F3 = 0: C4 = 7, C5 = 19 */
                     d |= 1u << i;
@@ -4262,7 +4267,7 @@ static void speak_dump(void)
             ui.part = (uint8_t)p;
             ui.overlay = O_NONE;
             ui.help = 0;
-            if ((ui.view == V_GEN && !is_303()) || (!part_view() && p))
+            if (!part_view() && p)
                 continue;
             build_pages();
             for (q = 0; q < pg.n; q++) {

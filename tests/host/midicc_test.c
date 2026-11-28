@@ -24,7 +24,7 @@ int plat_midi_out_room(void) { return 64; }
 
 int main(void)
 {
-    static const uint8_t DEF_CH[NPARTS] = {1, 2};
+    static const uint8_t DEF_CH[NPARTS] = {1, 2, 3, 4, 5};
     int role, cc, t, v, i, k, x, r2, mapped = 0;
     for (k = 0; k < NPARTS; k++)
         seq.ch[k] = DEF_CH[k];
@@ -63,8 +63,18 @@ int main(void)
                     break;
             }
         }
-    CHECK(mapped == 42, "%d CCs mapped (42: two 303s 32, the mix 10)", mapped);
-    /* a part's level also goes out on MIX MIDI CH's 102-103 */
+    CHECK(mapped == 54, "%d CCs mapped (54: two 303s 32, the other parts' mixer 12, the mix 10)", mapped);
+    {   /* a part with no voice yet: only its mixer CCs, never the master's or the FX's (they are MIX MIDI CH's) */
+        int pt, cc, n;
+        for (pt = NBASS; pt < NPARTS; pt++) {
+            for (n = 0, cc = 0; cc < 128; cc++)
+                n += engine_cc_param(pt, cc, &t, &v, &i);
+            CHECK(n == MX_NPARAMS && !engine_cc_param(pt, 16, &t, &v, &i), "part %d: %d CCs (its mix: %d)", pt, n, MX_NPARAMS);
+            CHECK(engine_cc_param(pt, 7, &t, &v, &i) && t == T_MIX && v == pt && i == MX_LEVEL, "part %d: CC 7", pt);
+        }
+        CHECK(engine_cc_param(CC_ROLE_MIX, 106, &t, &v, &i) && t == T_MIX && v == PART_PAD, "106: PAD's level");
+    }
+    /* a part's level also goes out on MIX MIDI CH's 102-106 */
     nsent = 0;
     engine_cc_send(T_MIX, PART_303B, MX_LEVEL, 100);
     CHECK(nsent == 2 && (sent[1] >> 16 & 0x7Fu) == 103 && (sent[1] >> 8 & 0xFFu) == 0xB0u, "303 B level on 103");

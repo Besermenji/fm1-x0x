@@ -7,9 +7,11 @@
  * Parameters are addressed as (target, voice, index) -> pot value, the same triple
  * the UI pages, the project file and the command queue use:
  *   T_303           voice = 0 / 1 (303 A / B)
+ *   T_SYN           voice = a part with its own voice: 2 STAB, 3 SUB, 4 PAD, 16 params each (their engines
+ *                   come with them; until then none)
  *   T_FX            fxbus.h params (reverb, delay, master drive / comp), 16 a voice: param k is voice
  *                   k / 16, index k % 16 (voice 0: the first 16; voice 1: TAPE, and those added since)
- *   T_MIX           voice = part 0..1: Level, Rev send, Dly send, Pan
+ *   T_MIX           voice = part 0..4: Level, Rev send, Dly send, Pan
  *   T_MST           voice 0: master filter + limiter
  */
 #pragma once
@@ -18,12 +20,13 @@
 #include "../seq/sequencer.h"
 #include "../seq/motion.h"
 
-enum { T_303, T_FX, T_MIX, T_MST, NTARGETS };
+enum { T_303, T_FX, T_MIX, T_MST, T_SYN, NTARGETS };
 #define T_PROB NTARGETS                /* a lane's pseudo-target: a step's chance, 5..100 % (not in sound_t);
                                         * voice = part << 4 */
 /* T_MIX, per part: level, reverb send, delay send, pan (64 = centre) */
 enum { MX_LEVEL, MX_REV, MX_DLY, MX_PAN, MX_NPARAMS };
-#define NVOICES_MAX 2                  /* the 303s, the mixer's parts, FX's 16-param voices (engine.c checks) */
+#define NVOICES_MAX NPARTS             /* the parts (mixer, T_SYN), the 303s, FX's 16-param voices (engine.c
+                                        * checks) */
 #define NPARAMS_MAX 16                 /* params per (target, voice) */
 #define FX_VOICE(k) ((k) / NPARAMS_MAX)   /* T_FX's voice and index of fxbus.h's parameter k */
 #define FX_INDEX(k) ((k) % NPARAMS_MAX)

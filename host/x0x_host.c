@@ -34,6 +34,9 @@
  *   midirate N                   the computer takes N MIDI packets a second (0: as fast as they come)
  *   pctdamage                    a byte of the saved PC map changed (it follows the packed stream: its CRC fails)
  *   snapline B                   remember 303 B's line on the pattern shown (expect linechgB: 1 = it changed since)
+ *   fillrandom SEED [PARTS]      every pattern's steps at random, on its first PARTS parts (2: the 303s)
+ *   fillgen SEED                 a set as played: every part of every pattern a 16-step TB-3PO line, two lanes
+ *                                a pattern (a 303's cutoff sweep, the delay's feedback), a 64-bar song
  *   projimg FILE                 a project as the FM-1 holds it in RAM (fm1_debug peek of proj): saved
  *                                to the simulated flash and booted, as if it had been made here
  *   backup FILE                  a backup over USB (firmware/src/backup.c's image: the six project objects) written
@@ -718,7 +721,7 @@ static int expect(const char *what, const char *val)
     else if (!strcmp(what, "cue"))
         got = seq_cue_of(&seq, TRK_BAR) + 1;
     else if (!strncmp(what, "ppat", 4))            /* ppatP: part P's pattern, 1-based */
-        got = atoi(what + 4) < NTRACKS ? seq.ppat[atoi(what + 4)] + 1 : -1;   /* ppatT: 303A, 303B, bar */
+        got = atoi(what + 4) < NTRACKS ? seq.ppat[atoi(what + 4)] + 1 : -1;   /* ppatT: the parts, then the bar */
     else if (!strcmp(what, "dlwb"))                /* ping-pong: an echo's share on the other side, x 1000 */
         got = (int)(engine_fx_dl_wb() * 1000.0f + 0.5f);
     else if (!strcmp(what, "dlping"))              /* ping-pong on (PING WIDTH above 0) */
@@ -744,7 +747,7 @@ static int expect(const char *what, const char *val)
         got = proj.arr.song.len;
     else if (!strcmp(what, "songpos"))
         got = seq.song_pos + 1;
-    else if (!strncmp(what, "songbar", 7)) {       /* songbarK.P: bar K (1-based) part P's pattern, 1-based; P 5 = mutes */
+    else if (!strncmp(what, "songbar", 7)) {       /* songbarK.P: bar K (1-based) track P's pattern, 1-based; P 6 = mutes */
         int k, q;
         sscanf(what, "songbar%d.%d", &k, &q);
         got = q < NTRACKS ? proj.arr.song.bar[k - 1].pat[q] + 1 : proj.arr.song.bar[k - 1].mute;
@@ -1106,16 +1109,42 @@ int main(int argc, char **argv)
                 proj.arr.lane[i].used = 0;
         } else if (!strcmp(cmd, "cpu2")) {              /* cpu2 0|1: the simulated second core */
             plat_cpu2_set(atoi(a));
-        } else if (!strcmp(cmd, "fillrandom")) {        /* fillrandom SEED: every pattern's 303 steps at random
+        } else if (!strcmp(cmd, "fillrandom")) {        /* fillrandom SEED [PARTS]: every pattern's steps at random
                                                          * (they pack badly: the stream spans several objects) */
-            uint32_t r = (uint32_t)atoi(a) * 2654435761u + 1u, p, k, v;
+            uint32_t r = (uint32_t)atoi(a) * 2654435761u + 1u, p, k, v, np = b[0] ? (uint32_t)atoi(b) : NBASS;
+            if (np > NPARTS)
+                np = NPARTS;
             for (p = 0; p < NPAT; p++)
-                for (k = 0; k < NBASS; k++)
+                for (k = 0; k < np; k++)
                     for (v = 0; v < NSTEPS; v++) {
                         r ^= r << 13, r ^= r >> 17, r ^= r << 5;
                         proj.pat[p].part[k].step[v].note = (uint8_t)(24 + r % 72u);
                         proj.pat[p].part[k].step[v].flags = (uint8_t)((r >> 8) % 3u | ((r >> 16) & (BS_ACCENT | BS_SLIDE)));
                     }
+            mark_dirty();
+        } else if (!strcmp(cmd, "fillgen")) {           /* fillgen SEED: a set as played (see the top) */
+            uint32_t seed = (uint32_t)atoi(a) * 2654435761u + 1u;
+            int p, k, l = 0, st;
+            for (p = 0; p < NPAT; p++) {
+                for (k = 0; k < NPARTS; k++) {
+                    bpart_t *bp = &proj.pat[p].part[k];
+                    bp->gen.seed = seed + (uint32_t)(p * NPARTS + k) * 7919u;
+                    tb3po_generate(bp);
+                }
+                for (k = 0; k < 2; k++) {
+                    int t = k ? T_FX : T_303, i = k ? FX_DL_FDBK : BASS303_CUTOFF, part = k ? TRK_BAR : PART_303A;
+                    l = motion_alloc(proj.arr.lane, p, part, t, 0, i);
+                    if (l >= 0)
+                        for (st = 0; st < 16; st++)
+                            proj.arr.lane[l].val[st] = (uint8_t)(40 + st * (3 + k) + p % 5);
+                }
+            }
+            proj.arr.song.len = 64;
+            for (p = 0; p < 64; p++) {
+                for (k = 0; k < NTRACKS; k++)
+                    proj.arr.song.bar[p].pat[k] = (uint8_t)(p / 4 % NPAT);
+                proj.arr.song.bar[p].mute = 0;
+            }
             mark_dirty();
         } else if (!strcmp(cmd, "snapproj")) {
             memcpy(pat_snap, proj.pat, sizeof pat_snap);

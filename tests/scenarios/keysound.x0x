@@ -26,7 +26,7 @@ expect peak_db_max -70
 expect gate0.1 1
 # GLO > KEY SOUND ALWAYS: heard while playing too
 tap GLO
-turn SELECT 12
+turn SELECT 15
 turn ALGO 1
 tap GLO
 tap HOME
