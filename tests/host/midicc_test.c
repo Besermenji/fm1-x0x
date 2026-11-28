@@ -12,6 +12,7 @@ static int fails;
 int plat_cpu2_run(void (*fn)(uint32_t), uint32_t a) { (void)fn; (void)a; return 0; }
 int plat_cpu2_wait(void) { return 0; }
 uint32_t plat_cycles(void) { return 0; }
+uint32_t plat_ticks24(void) { return 0; }
 int plat_midi_in(uint32_t *p) { (void)p; return 0; }
 uint32_t plat_master(void) { return 4096; }
 int plat_slot_zones(int k) { (void)k; return 0; }

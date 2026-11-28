@@ -51,8 +51,33 @@ void engine_guard_enable(int on) { guard_enabled = (uint8_t)(on != 0); }
 int engine_guard_active(void) { return guard_on; }
 float engine_fx_dl_wb(void) { return fx.dl_wb; }
 int engine_fx_dl_ping(void) { return fx.dl_ping; }
+
+/* the second core's own work (core2_job), in 24 MHz timer ticks: a running total only it writes, on a cache
+ * line of its own. It stays out of eng_prof, which is the first core's, in plat_cycles() units. engine_load
+ * takes what each block added, for the peak */
+static struct {
+    volatile uint32_t busy;
+    uint32_t pad[15];
+} c2 __attribute__((aligned(64)));
+static uint32_t c2_seen;
+static volatile uint32_t c2_peak;
+uint32_t engine_c2_busy(void) { return c2.busy; }
+uint32_t engine_c2_peak_pct(void)
+{
+    uint32_t p = c2_peak;
+    c2_peak = 0;
+    return p;
+}
+
 void engine_load(uint32_t pct, uint32_t frames)
 {
+    uint32_t busy = c2.busy, budget = frames * 240000u / 441u;    /* the block's length, 24 MHz ticks */
+    if (budget) {
+        uint32_t q = (busy - c2_seen) * 100u / budget;
+        if (q > c2_peak)
+            c2_peak = q;
+    }
+    c2_seen = busy;
     guard_avg_q8 = (guard_avg_q8 * 15u + pct * 256u) / 16u;
     if (!guard_enabled) {
         guard_on = 0;
@@ -724,15 +749,18 @@ static float dry_l[256], dry_r[256], rev[256], dly[256];
 static float out_l[256], out_r[256];
 
 /* the second core's job (or the first's, after 303 A, with one core): 303 B's stretch into out_r. arg:
- * bits 0..8 the samples, bits 9..16 the stretch's first, bit 17 not timed (the cycle counter is the
- * first core's) */
-#define JOB_UNTIMED (1u << 17)
+ * bits 0..8 the samples, bits 9..16 the stretch's first, bit 17 on the second core, which times itself with
+ * the 24 MHz timer (c2: the cycle counter is the first core's) */
+#define JOB_CORE2 (1u << 17)
 static void core2_job(uint32_t arg)
 {
-    uint32_t pt = arg & JOB_UNTIMED ? 0 : plat_cycles();
+    int other = (arg & JOB_CORE2) != 0;
+    uint32_t t0 = other ? plat_ticks24() : plat_cycles();
     bass303_render(&b303[1], out_r + (arg >> 9 & 0xFFu), (int)(arg & 0x1FFu));
-    if (!(arg & JOB_UNTIMED))
-        PROF_ADD(PR_303B, pt);
+    if (other)
+        c2.busy += plat_ticks24() - t0;
+    else
+        PROF_ADD(PR_303B, t0);
 }
 
 /* one stretch from sample `at`: 303 A here while the second core renders 303 B, then both mixed in, A
@@ -745,7 +773,7 @@ static void render_sub(uint32_t at, uint32_t n)
     int on2;
     for (b = 0; b < NBASS; b++)
         idle[b] = b303[b].idle;                           /* idle: the render writes zeros */
-    on2 = plat_cpu2_run(core2_job, arg | JOB_UNTIMED);
+    on2 = plat_cpu2_run(core2_job, arg | JOB_CORE2);
     for (i = 0; i < n; i++)
         dry_l[i] = dry_r[i] = rev[i] = dly[i] = 0.0f;
     {

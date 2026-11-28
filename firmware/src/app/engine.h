@@ -38,6 +38,8 @@ extern seq_t seq;                      /* the sequencer (its pattern pointer is 
 /* render stages (the PERF screen): 303 A, 303 B (on the second core: what the first waited for it), FX, MASTER, SEQ */
 enum { PR_303A, PR_303B, PR_FX, PR_MST, PR_SEQ, ENG_PROF_N };
 extern volatile uint32_t eng_prof[ENG_PROF_N], eng_prof_frames;
+uint32_t engine_c2_busy(void);          /* the second core's own work: 24 MHz ticks, a running total */
+uint32_t engine_c2_peak_pct(void);      /* its heaviest block since the last call, % of the block's time */
 void engine_motion_enable(int on);                          /* off: lanes do not play (the PERF test) */
 void engine_motion_reset(void);                             /* lanes replaced (undo): knobs to their own values */
 /* overload guard (engine.c): the platform reports each block's load after rendering it */

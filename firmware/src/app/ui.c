@@ -94,13 +94,17 @@ static struct {
     uint16_t mhz10;                    /* the CPU clock x 10; 0 = not known (no cycle counter) */
     uint8_t load, peak, stalls_on, have;
     uint16_t stage[ENG_PROF_N];        /* each stage's share of the CPU, x 10 (%) */
+    uint32_t c2_busy;                  /* the second core: its ticks at the last window, its share x 10 (%) */
+    uint16_t c2_load;
+    uint8_t c2_peak;                   /* and its heaviest block, % */
     uint16_t cps;                      /* the render's cycles per sample (cycle counter only) */
     uint8_t stall[3];                  /* fetch / read / write stall cycles, % */
     int8_t test, phase;                /* test: PT_IDLE, a scenario 0..2, PT_DONE (when phase is 4);
                                         * phase: 0 stop, 1 settle, 2 measure, 3 put back, 4 done */
     uint32_t test_t0;
     uint16_t res_load[3], res_cps[3];  /* per scenario: the render's share x 10, cycles per sample */
-    uint8_t res_peak[3];
+    uint16_t res_c2[3];                /* the second core's share x 10 */
+    uint8_t res_peak[3], res_c2_peak[3];
     pattern_t *pat;                    /* what the test changes, to put back */
     uint8_t ppat[NTRACKS], song_on, ca, cb;
     uint32_t mute;
@@ -1214,7 +1218,7 @@ static sound_t perf_snd;
 static void perf_window(int force)
 {
     uint32_t now = plat_ms(), t = plat_ticks24(), c = plat_cycles(), f = eng_prof_frames, st[3];
-    uint32_t dt = t - perf.ticks, dc = c - perf.cyc, df = f - perf.frames, sum = 0;
+    uint32_t dt = t - perf.ticks, dc = c - perf.cyc, df = f - perf.frames, sum = 0, busy2 = engine_c2_busy();
     float ups;
     int k;
     if (!force && now - perf.t_ms < 1000u)
@@ -1232,12 +1236,18 @@ static void perf_window(int force)
         perf.cps = plat_cycles_cpu() ? (uint16_t)(sum / df) : 0;
         perf.load = (uint8_t)plat_cpu_pct();
         perf.peak = (uint8_t)plat_cpu_peak_pct();
+        /* the second core's share, as a stage's: its ticks over the time its samples last, 24 MHz ticks */
+        perf.c2_load = (uint16_t)((float)(busy2 - perf.c2_busy) * 1000.0f /
+                                  ((float)df * (24000000.0f / 44100.0f)) + 0.5f);
+        perf.c2_peak = (uint8_t)engine_c2_peak_pct();
         if (plat_stalls(st) == 0 && dc)
             for (k = 0; k < 3; k++)
                 perf.stall[k] = (uint8_t)((float)(st[k] - perf.st[k]) * 100.0f / (float)dc + 0.5f);
     } else {
         plat_cpu_peak_pct();
+        engine_c2_peak_pct();
     }
+    perf.c2_busy = busy2;
     perf.ticks = t;
     perf.cyc = c;
     perf.frames = f;
@@ -1303,7 +1313,7 @@ static void perf_test_start(void)
     perf.test = 0;
     perf.phase = 0;
     for (p = 0; p < 3; p++)
-        perf.res_load[p] = perf.res_cps[p] = perf.res_peak[p] = 0;
+        perf.res_load[p] = perf.res_cps[p] = perf.res_c2[p] = perf.res_peak[p] = perf.res_c2_peak[p] = 0;
 }
 
 static void perf_test_abort(void)
@@ -1367,6 +1377,8 @@ static void perf_test_tick(void)
             perf.res_load[perf.test] = (uint16_t)sum;
             perf.res_peak[perf.test] = perf.peak;
             perf.res_cps[perf.test] = perf.cps;
+            perf.res_c2[perf.test] = perf.c2_load;
+            perf.res_c2_peak[perf.test] = perf.c2_peak;
             if (++perf.test < 3) {
                 seq_cue(&seq, perf.test);
                 perf.phase = 1;
@@ -1508,6 +1520,8 @@ static void set_view(int v)
 {
     if (v != ui.view)
         ui.prev_view = ui.view;
+    if (v == V_PERF && ui.view != V_PERF)
+        perf.have = 0;                                /* its counts ran on unseen: the first window starts them */
     ui.view = (uint8_t)v;
     ui.held_step = -1;
     ui.overlay = O_NONE;
@@ -3198,6 +3212,10 @@ static char *put_pct10(char *q, int v)                /* 123 -> "12.3%" */
     q = put_i(q, v % 10);
     return put_s(q, "%");
 }
+/* "29.5% (33%)": a share x 10 and its peak */
+static void put_pct_peak(char *q, int v, int peak) { put_s(put_i(put_s(put_pct10(q, v), " ("), peak), "%)"); }
+#define PT_X1 72                                      /* PERF TEST's columns: the first and the second core */
+#define PT_X2 142
 static void draw_c1_stack(int y)                     /* under the interrupts' stack: core 1's, while it runs */
 {
     char t[40], *q;
@@ -3255,8 +3273,13 @@ static void draw_perf(int band)
             cv_text(4, 24, &FONT_S, t, done ? C_HI : C_AMB);
             if (!done)
                 cv_text(4, 46, &FONT_XS, "HOME OR PLAY: STOP", C_DIM);
-            else
-                cv_text(4, 46, &FONT_XS, "SHARE OF THE CPU (PEAK)  CYCLES / SAMPLE", C_DIM);
+            else {                                   /* the table's columns: each core's share (peak) */
+                cv_text(4, 46, &FONT_XS, "SHARE", C_DIM);
+                cv_text(PT_X1, 46, &FONT_XS, "1ST CORE", C_DIM);
+                cv_text(PT_X2, 46, &FONT_XS, "2ND CORE", C_DIM);
+                if (perf.res_cps[0])
+                    text_r(236, 46, &FONT_XS, "CYC", C_DIM);
+            }
             return;
         }
         q = put_s(t, "LOAD ");
@@ -3289,17 +3312,19 @@ static void draw_perf(int band)
     if (perf.test >= 0) {                             /* the table, so far */
         for (k = 0; k < 3; k++) {
             int y = k * 14 + 2;
-            cv_text(4, y, &FONT_S, PT_N[k], perf.test == k && perf.phase != 4 ? C_AMB : C_GRAY);
+            cv_text(4, y, &FONT_XS, PT_N[k], perf.test == k && perf.phase != 4 ? C_AMB : C_GRAY);
             if (!perf.res_load[k])
                 continue;
-            q = put_pct10(t, perf.res_load[k]);
-            q = put_s(q, " (");
-            q = put_i(q, perf.res_peak[k]);
-            put_s(q, "%)");
-            cv_text(112, y, &FONT_S, t, C_WHITE);
+            put_pct_peak(t, perf.res_load[k], perf.res_peak[k]);
+            cv_text(PT_X1, y, &FONT_XS, t, C_WHITE);
+            if (plat_cpu2_on())
+                put_pct_peak(t, perf.res_c2[k], perf.res_c2_peak[k]);
+            else
+                put_s(t, "-");                       /* one core: its work is in the first core's column */
+            cv_text(PT_X2, y, &FONT_XS, t, C_WHITE);
             if (perf.res_cps[k]) {
                 put_i(t, perf.res_cps[k]);
-                text_r(236, y, &FONT_S, t, C_HI);
+                text_r(236, y, &FONT_XS, t, C_HI);
             }
         }
         if (perf.phase == 4)
@@ -3318,6 +3343,15 @@ static void draw_perf(int band)
         int x = (k & 1) * 118 + 4, y = (k >> 1) * 12;
         cv_text(x, y, &FONT_XS, SN[k], C_GRAY);
         put_pct10(t, perf.stage[k]);
+        text_r(x + 108, y, &FONT_XS, t, C_WHITE);
+    }
+    {                                                 /* the sixth: the second core's own work (peak) */
+        int x = (ENG_PROF_N & 1) * 118 + 4, y = (ENG_PROF_N >> 1) * 12;
+        cv_text(x, y, &FONT_XS, "CORE 2", C_GRAY);
+        if (plat_cpu2_on())
+            put_pct_peak(t, perf.c2_load, perf.c2_peak);
+        else
+            put_s(t, "-");
         text_r(x + 108, y, &FONT_XS, t, C_WHITE);
     }
     {

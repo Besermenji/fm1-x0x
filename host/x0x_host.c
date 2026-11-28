@@ -486,7 +486,7 @@ static double render_ns_total, render_budget_ns_total;
 static uint64_t ins_total, ins_frames, ins_block_max;
 /* the engine's stage timing (eng_prof, in plat_cycles() units: here nanoseconds), summed per block
  * while playing; printed with X0X_PROFILE=1 in the environment */
-static uint64_t prof_tot[ENG_PROF_N];
+static uint64_t prof_tot[ENG_PROF_N], prof_c2;  /* and the second core's own work, 24 MHz ticks */
 static uint64_t instr_now(void)
 {
 #ifdef __APPLE__
@@ -526,7 +526,7 @@ static void run_ms(uint32_t ms)
             double t0 = now_ns(), dt;
             uint32_t k;
             uint64_t i0 = instr_now(), di;
-            uint32_t pr0[ENG_PROF_N];
+            uint32_t pr0[ENG_PROF_N], c20 = engine_c2_busy();
             for (k = 0; k < ENG_PROF_N; k++)
                 pr0[k] = eng_prof[k];
             cc_block = 0;
@@ -542,6 +542,7 @@ static void run_ms(uint32_t ms)
             if (seq.playing) {                           /* the cost that matters: while it plays */
                 for (k = 0; k < ENG_PROF_N; k++)
                     prof_tot[k] += (uint32_t)(eng_prof[k] - pr0[k]);
+                prof_c2 += (uint32_t)(engine_c2_busy() - c20);
                 ins_total += di;
                 ins_frames += 256;
                 if (di > ins_block_max)
@@ -726,6 +727,8 @@ static int expect(const char *what, const char *val)
         got = perf.test;
     else if (!strncmp(what, "perfres", 7))         /* perfresK: scenario K's share of the CPU x 10 */
         got = perf.res_load[atoi(what + 7) % 3];
+    else if (!strncmp(what, "perfc2", 6))          /* perfc2K: scenario K's second-core share x 10 */
+        got = perf.res_c2[atoi(what + 6) % 3];
     else if (!strncmp(what, "linechg", 7)) {       /* linechgB: 303 B's steps differ from snapline B */
         int b = atoi(what + 7) % NBASS;
         got = memcmp(cur_pat()->bass[b].step, line_snap[b].step, sizeof line_snap[b].step) != 0;
@@ -1245,6 +1248,8 @@ int main(int argc, char **argv)
         for (k = 0; k < ENG_PROF_N; k++)
             printf(" %s %.1f%% (%.1f)", N[k], tot ? 100.0 * (double)prof_tot[k] / (double)tot : 0.0,
                    ins_frames ? (double)prof_tot[k] / (double)ins_frames : 0.0);
+        if (prof_c2 && ins_frames)
+            printf("; the second core %.1f ns per sample", (double)prof_c2 * 1000.0 / 24.0 / (double)ins_frames);
         printf("\n");
     }
     if (ins_frames && ins_total)

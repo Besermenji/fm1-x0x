@@ -558,8 +558,10 @@ for about 15 seconds, from a simple loop up to everything as busy as it gets. Th
 project back exactly as it was and shows the results. Press HOME or PLAY to stop the test early.
 
 X0X uses both of the FM-1's processor cores. 303B plays on the second core, so 303B's share on
-the performance page is the time the first core waits for it. On one FM-1, each of the test's
-three patterns (one 303, both, and both at their busiest) took about 30% of the first core.
+the performance page is the time the first core waits for it. CORE 2 is the second core's own
+work, with its busiest moment in brackets. The test's results show each core in its own column,
+1ST CORE and 2ND CORE. On one FM-1, each of the test's three patterns (one 303, both, and both at
+their busiest) took about 30% of the first core.
 
 The top right of the performance page says 2 CORES. On some FM-1s the second core reads its work
 wrongly. X0X notices the first time and carries on with one core, and the page says 1 CORE: BAD
