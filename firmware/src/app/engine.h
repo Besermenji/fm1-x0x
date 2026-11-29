@@ -7,8 +7,8 @@
  * Parameters are addressed as (target, voice, index) -> pot value, the same triple
  * the UI pages, the project file and the command queue use:
  *   T_303           voice = 0 / 1 (303 A / B)
- *   T_SYN           voice = a part with its own voice: 2 STAB, 3 SUB, 4 PAD, 16 params each (their engines
- *                   come with them; until then none)
+ *   T_SYN           voice = a part with its own voice: 2 STAB (stab.h), 3 SUB, 4 PAD (their engines come
+ *                   with them; until then none). 16 params a voice, the last its engine's tag (SYN_TAG)
  *   T_FX            fxbus.h params (reverb, delay, master drive / comp), 16 a voice: param k is voice
  *                   k / 16, index k % 16 (voice 0: the first 16; voice 1: TAPE, and those added since)
  *   T_MIX           voice = part 0..4: Level, Rev send, Dly send, Pan
@@ -28,6 +28,9 @@ enum { MX_LEVEL, MX_REV, MX_DLY, MX_PAN, MX_NPARAMS };
 #define NVOICES_MAX NPARTS             /* the parts (mixer, T_SYN), the 303s, FX's 16-param voices (engine.c
                                         * checks) */
 #define NPARAMS_MAX 16                 /* params per (target, voice) */
+#define SYN_TAG 15                     /* a T_SYN voice's engine tag: a voice saved with another engine (or
+                                        * none) loads that part's defaults (engine_sound_check) */
+#define SYN_TAG_STAB 1u
 #define FX_VOICE(k) ((k) / NPARAMS_MAX)   /* T_FX's voice and index of fxbus.h's parameter k */
 #define FX_INDEX(k) ((k) % NPARAMS_MAX)
 
@@ -37,7 +40,8 @@ typedef struct {
 } sound_t;
 
 extern seq_t seq;                      /* the sequencer (its pattern pointer is the project's) */
-/* render stages (the PERF screen): 303 A, 303 B (on the second core: what the first waited for it), FX, MASTER, SEQ */
+/* render stages (the PERF screen): 303 A, 303 B and the STAB (the second core's job: what the first waited for
+ * it, or on one core their time), FX, MASTER, SEQ */
 enum { PR_303A, PR_303B, PR_FX, PR_MST, PR_SEQ, ENG_PROF_N };
 extern volatile uint32_t eng_prof[ENG_PROF_N], eng_prof_frames;
 uint32_t engine_c2_busy(void);          /* the second core's own work: 24 MHz ticks, a running total */
@@ -73,6 +77,9 @@ void engine_usb_full(int on);          /* 1: engine_render at full level, engine
 void engine_volume(int32_t *out_lr, uint32_t n);   /* ISR, after engine_render (and the USB tap) */
 void engine_apply_sound(const sound_t *s);                  /* queue every value (load, init) */
 void engine_sound_defaults(sound_t *s);                     /* each engine's power-on values */
+uint32_t engine_sound_check(sound_t *s);                    /* a loaded sound: each T_SYN voice its engine's;
+                                                             * returns the voices reset (bit = part) */
+int engine_has_voice(int part);                             /* 303 A, 303 B, STAB so far */
 void engine_bass_on(int part, int note, int accent, int slide);
 void engine_bass_off(int part);
 /* motion (seq/motion.h): lanes play into the engine, never into the sound_t mirror */

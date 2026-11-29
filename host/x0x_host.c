@@ -18,6 +18,10 @@
  *   slotimg K F.hdr F.bin       user sample slot K (0..2) from tools/fm1_sample_upload.py build's image
  *   midi B0 B1 B2                incoming USB MIDI message (hex bytes)
  *   wav FILE | wavstop           start / stop recording the output
+ *   click on|off                 a metronome in the recording only (not in the output the tests check): a beat's
+ *                                click from the moment it plays, higher on a bar's first
+ *   line PART SEED DENSITY ACCENT SLIDE   PART's line on its pattern: 64 steps from TB-3PO in C minor, one octave
+ *   hold PART N1 N2 N3 N4        PART's line: four notes, each held 16 steps with ties (for a pad)
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
  *   peakreset                    restart the output peak (expect peak_db_min / peak_db_max)
  *   shot FILE.png                save the screen
@@ -519,6 +523,18 @@ static void boot(void)
     ui_init();
 }
 
+/* "click on": a metronome mixed into the recording, from the sample the transport starts on */
+static int click_on;
+static uint32_t click_pos;
+static int click_was_playing;
+static float click_sample(void)
+{
+    const uint32_t beat = (uint32_t)(44100.0f * 60.0f / seq_tempo(&seq) + 0.5f), at = click_pos % beat;
+    const float f = (click_pos / beat) % 4u ? 1500.0f : 2200.0f;
+    click_pos++;
+    return at < 1200u ? 0.28f * expf(-(float)at / 220.0f) * sinf(6.2831853f * f * (float)at / 44100.0f) : 0.0f;
+}
+
 static void run_ms(uint32_t ms)
 {
     static int32_t blk[512];
@@ -537,6 +553,9 @@ static void run_ms(uint32_t ms)
             if (cc_block > cc_block_max)
                 cc_block_max = cc_block;
             engine_volume(blk, 256);
+            if (seq.playing && !click_was_playing)       /* its first step is at this block's start */
+                click_pos = 0;
+            click_was_playing = seq.playing;
 #ifdef X0X_WEB
             web_audio(blk, 256);                         /* the browser build: to the AudioWorklet */
 #endif
@@ -570,6 +589,14 @@ static void run_ms(uint32_t ms)
                     peak_out = fabsf(r);
                 s[0] = (int16_t)(l * 32767.0f);
                 s[1] = (int16_t)(r * 32767.0f);
+                if (wav && click_on && seq.playing) {
+                    float c = click_sample() * 32767.0f;
+                    int j;
+                    for (j = 0; j < 2; j++) {
+                        float v = (float)s[j] + c;
+                        s[j] = (int16_t)(v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v);
+                    }
+                }
                 if (wav) {
                     fwrite(s, 2, 2, wav);
                     wav_frames++;
@@ -1042,6 +1069,8 @@ int main(int argc, char **argv)
                 store[DO[k]][0] = store_prev[DO[k]][0] = (uint8_t)atoi(a);
         } else if (!strcmp(cmd, "soundcut")) {        /* the saved sound a byte short */
             store_len[OBJ_SOUND]--;
+        } else if (!strcmp(cmd, "setcut")) {          /* the saved settings a byte short: damaged */
+            store_len[OBJ_SET]--;
         } else if (!strcmp(cmd, "midi")) {
             uint32_t s = (uint32_t)strtoul(a, 0, 16), d1 = (uint32_t)strtoul(b, 0, 16), d2 = (uint32_t)strtoul(c, 0, 16);
             uint32_t cin = s >= 0xF0 ? 0x0F : s >> 4;
@@ -1144,6 +1173,41 @@ int main(int argc, char **argv)
                 for (k = 0; k < NTRACKS; k++)
                     proj.arr.song.bar[p].pat[k] = (uint8_t)(p / 4 % NPAT);
                 proj.arr.song.bar[p].mute = 0;
+            }
+            mark_dirty();
+        } else if (!strcmp(cmd, "click")) {
+            click_on = !strcmp(a, "on");
+        } else if (!strcmp(cmd, "line")) {              /* line PART SEED DENSITY ACCENT SLIDE */
+            int part = atoi(a);
+            bpart_t *bp;
+            if (part < 0 || part >= NPARTS) {
+                printf("line %d: no part %s\n", lineno, a);
+                return 2;
+            }
+            bp = &proj.pat[seq.ppat[part]].part[part];
+            bp->len = 64;
+            bp->gen.root = 0;                             /* C */
+            bp->gen.scale = 0;                            /* minor */
+            bp->gen.oct_range = 1;
+            bp->gen.seed = (uint32_t)atoi(b);
+            bp->gen.density = (uint8_t)atoi(c);
+            bp->gen.accent = (uint8_t)atoi(line_d);
+            bp->gen.slide = (uint8_t)atoi(line_e);
+            tb3po_generate(bp);
+            mark_dirty();
+        } else if (!strcmp(cmd, "hold")) {              /* hold PART N1 N2 N3 N4 */
+            int part = atoi(a), notes[4], st;
+            bpart_t *bp;
+            if (part < 0 || part >= NPARTS) {
+                printf("line %d: no part %s\n", lineno, a);
+                return 2;
+            }
+            bp = &proj.pat[seq.ppat[part]].part[part];
+            notes[0] = atoi(b), notes[1] = atoi(c), notes[2] = atoi(line_d), notes[3] = atoi(line_e);
+            bp->len = 64;
+            for (st = 0; st < 64; st++) {
+                bp->step[st].note = (uint8_t)notes[st / 16];
+                bp->step[st].flags = st % 16 ? G_TIE : G_NOTE;
             }
             mark_dirty();
         } else if (!strcmp(cmd, "snapproj")) {
@@ -1268,7 +1332,7 @@ int main(int argc, char **argv)
            render_budget_ns_total > 0 ? 100.0 * render_ns_total / render_budget_ns_total : 0.0,
            fails ? ", EXPECTATIONS FAILED" : "");
     if (getenv("X0X_PROFILE")) {
-        static const char *const N[ENG_PROF_N] = {"303A", "303B", "FX", "MASTER", "SEQ"};
+        static const char *const N[ENG_PROF_N] = {"303A", "303B+STAB", "FX", "MASTER", "SEQ"};
         uint64_t tot = 0;
         int k;
         for (k = 0; k < ENG_PROF_N; k++)

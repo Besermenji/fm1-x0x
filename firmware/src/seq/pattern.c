@@ -19,6 +19,11 @@ void pattern_init(pattern_t *p, uint32_t seed_a, uint32_t seed_b)
         bp->transpose = 24;
         tb3po_defaults(&bp->gen, b == PART_303A ? seed_a : b == PART_303B ? seed_b : seed_a ^ b * 0x9E3779B9u);
         bp->gen.base_oct = BASE_OCT[b];
+        if (b == PART_STAB) {         /* chords: fewer of them than a 303 line's notes, few slides */
+            bp->gen.density = 40;
+            bp->gen.accent = 30;
+            bp->gen.slide = 10;
+        }
         for (i = 0; i < NSTEPS; i++) {
             bp->step[i].note = (uint8_t)(12 * (bp->gen.base_oct + 1) + bp->gen.root);
             bp->step[i].flags = G_REST;

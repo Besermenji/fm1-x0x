@@ -1,5 +1,5 @@
-# The STAB, SUB and PAD parts: no voices yet, but their lines play on NOTES OUT, take a step's chance
-# (a T_PROB lane), are undone and saved like the 303s'.
+# The parts beyond the 303s: their lines play on NOTES OUT, take a step's chance (a T_PROB lane), are undone
+# and saved like the 303s'. The STAB has a voice; SUB and PAD none yet.
 wait 300
 # the STAB (ALGORITHM, from 303 A), all 16 steps
 turn ALGO 2
@@ -36,10 +36,10 @@ tap PLAY
 wait 7600
 tap PLAY
 wait 200
-# four bars: some STAB steps went out and some did not (64 steps); no voice, no sound
+# four bars: some STAB steps went out and some did not (64 steps), and the STAB played them
 expect noteons >10
 expect noteons <54
-expect peak_db_max -80
+expect peak_db_min -40
 # the PAD's step 4 on, then undone (HOME + REC)
 turn ALGO 2
 expect part 4
@@ -62,29 +62,49 @@ wait 300
 expect gate2.15 1
 expect gate4.3 0
 shot fp_saved.png
-# MIDI notes in on the voiceless parts' channels (4-6) play nothing, and never reach a 303
+# MIDI notes in on SUB's and PAD's channels (5, 6): no voice, nothing plays, never a 303
 wait 1000
 peakreset
-midi 93 3C 7F
 midi 94 24 7F
 midi 95 48 7F
 wait 600
 expect peak_db_max -80
-midi 83 3C 00
 midi 84 24 00
 midi 85 48 00
-# the same note on channel 2 plays 303 A (so the check above can fail)
+# the same on channel 2 plays 303 A (so the check above can fail)
 midi 91 3C 7F
 wait 600
 expect peak_db_min -40
 midi 81 3C 00
 wait 300
-# a screen reader on a voiceless part's sound page: told there is no voice, not an empty page name
+# channel 4 plays the STAB (after a reboot: no other voice's tail to hear)
+reboot
+wait 300
+peakreset
+midi 93 3C 7F
+wait 600
+expect peak_db_min -40
+midi 83 3C 00
+wait 1500
+peakreset
+wait 300
+expect peak_db_max -40
+# its knobs on channel 4: CC 16 is CUTOFF (a T_SYN pot, voice 2)
+midi B3 10 7F
+wait 300
+expect sound4.2.0 127
+# a screen reader on a sound page: the STAB's knobs; on SUB's, told there is no voice
 turn ALGO 2
 expect part 2
 listen
 wait 300
 where
 wait 600
-said STAB. NO VOICE YET, NOTES OUT ONLY
+said STAB TONE: CUTOFF 127
+turn ALGO 1
+expect part 3
+wait 600
+where
+wait 600
+said SUB. NO VOICE YET, NOTES OUT ONLY
 wait 300

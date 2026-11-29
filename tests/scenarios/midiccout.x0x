@@ -27,7 +27,7 @@ wait 100
 expect sound0.0.0 80
 expect cc2.16 50
 expect ccouts 1
-# undo sends the snapshot: every mapped value once (59 CCs: 54 pots, the 5 parts' levels on MIX MIDI CH too), the CUTOFF as it is now (the turns and the CC
+# undo sends the snapshot: every mapped value once (71 CCs: 66 pots, the 5 parts' levels on MIX MIDI CH too), the CUTOFF as it is now (the turns and the CC
 # were one step: nothing rested 400 ms between them)
 midiclear
 wait 600
@@ -36,7 +36,7 @@ tap REC
 release HOME
 wait 600
 expect sound0.0.0 48
-expect ccouts 59
+expect ccouts 71
 expect cc2.16 48
 expect cc1.102 74
 expect cc1.25 71
@@ -47,7 +47,7 @@ tap PLAY
 release HOME
 wait 600
 expect sound0.0.0 80
-expect ccouts 59
+expect ccouts 71
 expect cc2.16 80
 # GLO > MIX MIDI CH (the sixth row): 16; the master's FILTER (19) then comes on 16, not 1
 tap GLO
@@ -70,7 +70,7 @@ reboot
 wait 600
 expect ccoutset 1
 expect mixchset 16
-expect ccouts 59
+expect ccouts 71
 expect cc16.19 127
 expect cc16.102 74
 expect cc1.102 -1

@@ -2,6 +2,7 @@
 /* X0X's MIDI CC map (firmware/src/app/engine.c): every CC that is not an alias is the one its pot sends back, on its own role; a value sent and taken back in
  * is the value it was, for every pot's range; the aliases are never sent. */
 #include <stdio.h>
+#include "../../firmware/src/dsp/stab.h"
 #include "../../firmware/src/app/engine.h"
 #include "../../firmware/src/app/plat.h"
 
@@ -41,7 +42,7 @@ int main(void)
             if (!d)
                 continue;
             own = engine_cc_of(t, v, i, &r2);
-            alias = (role >= PART_303A && role <= PART_303B && (cc == 74 || cc == 71 || cc == 75)) ||
+            alias = (role >= PART_303A && role <= PART_STAB && (cc == 74 || cc == 71 || cc == 75)) ||
                     (role == CC_ROLE_MIX && (cc == 74 || (cc >= 102 && cc < 102 + NPARTS)));
             if (alias) {
                 CHECK(own != cc, "role %d CC %d is an alias and is sent", role, cc);
@@ -63,10 +64,15 @@ int main(void)
                     break;
             }
         }
-    CHECK(mapped == 54, "%d CCs mapped (54: two 303s 32, the other parts' mixer 12, the mix 10)", mapped);
+    CHECK(mapped == 66, "%d CCs mapped (66: two 303s 32, STAB 16, SUB and PAD's mixer 8, the mix 10)", mapped);
+    /* the STAB's knobs on its channel: 16-27 in page order (and 74, 71, 75) */
+    CHECK(engine_cc_param(PART_STAB, 16, &t, &v, &i) && t == T_SYN && v == PART_STAB && i == 0, "STAB CC 16: CUTOFF");
+    CHECK(engine_cc_param(PART_STAB, 27, &t, &v, &i) && t == T_SYN && i == 11, "STAB CC 27: DRIVE");
+    CHECK(!engine_cc_param(PART_STAB, 28, &t, &v, &i), "STAB CC 28: nothing");
+    CHECK(engine_cc_param(PART_STAB, 75, &t, &v, &i) && i == STAB_FDECAY, "STAB CC 75: the filter's decay, as a 303's");
     {   /* a part with no voice yet: only its mixer CCs, never the master's or the FX's (they are MIX MIDI CH's) */
         int pt, cc, n;
-        for (pt = NBASS; pt < NPARTS; pt++) {
+        for (pt = PART_SUB; pt < NPARTS; pt++) {
             for (n = 0, cc = 0; cc < 128; cc++)
                 n += engine_cc_param(pt, cc, &t, &v, &i);
             CHECK(n == MX_NPARAMS && !engine_cc_param(pt, 16, &t, &v, &i), "part %d: %d CCs (its mix: %d)", pt, n, MX_NPARAMS);

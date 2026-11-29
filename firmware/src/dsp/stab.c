@@ -10,6 +10,7 @@
 #define STAB_ACCENT_OCT 1.0f             /* an accent: this much deeper a filter sweep ... */
 #define STAB_ACCENT_GAIN 1.35f           /* ... and this much louder (+2.6 dB) */
 #define STAB_LEVEL 0.55f                 /* the chord's sum, scaled by 1 / sqrt(notes), into the filter */
+#define STAB_OUT 2.0f                    /* +6 dB after it: at the defaults, about as loud as a factory 303 */
 
 static const char *const shape_names[STAB_NSHAPES] = { "Min", "m7", "5th", "Sus4", "Phryg" };
 
@@ -245,7 +246,7 @@ void stab_render(stab_t *s, float *out, int n)
             if (s->drive_on)
                 y = dsp_shape(&s->shape, y, s->shape_st);
             gain += (gain_to - gain) * STAB_GAIN_A;
-            out[i] = y * amp * gain;
+            out[i] = y * amp * gain * STAB_OUT;
 
             if (stage == STAB_ENV_RELEASE && amp < STAB_IDLE_AMP) {
                 s->idle = 1;

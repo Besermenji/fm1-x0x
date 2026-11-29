@@ -13,8 +13,9 @@
  * The PC map follows the packed stream, outside it (PCT_*: a tag, the map, its CRC): a damaged map loads
  * empty and leaves the project as it is.
  *
- * Every object carries a format number, and the settings carry PROJ_MAGIC: without it (none saved, or
- * another firmware's project) nothing else is read, and the defaults stand. The settings have their own
+ * Every object carries a format number, and the settings carry PROJ_MAGIC: settings that load without it are
+ * another format's, so nothing else is read and the defaults stand. Settings that do not load at all (damaged,
+ * or none saved) leave their defaults, and the sound and the stream load if they check out. The settings have their own
  * number, SET_FORMAT, apart from the sound's and the stream's DATA_FORMAT: when only those do not load
  * (a new layout, or damage), the settings and the PC map are kept. For the map, the stream's 16-byte header,
  * its objects' order and their 4-byte format words stay as they are. */
@@ -335,15 +336,21 @@ static int stream_try(int n, uint32_t prev)
 /* each object is read straight into its place in proj: a load copies only a valid payload */
 int project_load(void)
 {
-    int bad = 0;
+    int bad = 0, k;
+    uint32_t reset;
     settings_t set;
     project_defaults();
     packed_len = 0;
-    if (load_obj(OBJ_SET, SET_FORMAT, &set, sizeof set) || set.magic != PROJ_MAGIC)
-        return -1;                                    /* none, or not this format's: nothing else is read */
-    proj.set = set;
+    if (!load_obj(OBJ_SET, SET_FORMAT, &set, sizeof set)) {
+        if (set.magic != PROJ_MAGIC)
+            return -1;                                /* another format's: nothing else is read */
+        proj.set = set;
+    } else
+        bad = 1;                                      /* none, or damaged: the settings' defaults. The sound and
+                                                       * the stream are checked on their own */
     if (load_obj(OBJ_SOUND, DATA_FORMAT, &proj.sound, sizeof proj.sound))
         bad = 1;
+    reset = engine_sound_check(&proj.sound);          /* (a T_SYN voice of another engine: its defaults) */
     if (stream_try(plat_store_load(OBJ_PAT0, io_buf, sizeof io_buf), 0)) {
         uint32_t prev = 0;                            /* torn (a power cut mid-save) or broken: the previous */
         int ok = 0, b;                                /* copies, fewest first (the newest save that checks out) */
@@ -362,6 +369,11 @@ int project_load(void)
     }
     if (proj.arr.song.len > NSONG)
         proj.arr.song.len = NSONG;
+    for (k = 0; k < NLANE; k++) {                     /* a reset voice's motion and p-locks: they set another */
+        const lane_t *l = &proj.arr.lane[k];          /* engine's knobs */
+        if (l->used && l->t == T_SYN && (reset >> l->v & 1u))
+            motion_clear(proj.arr.lane, k);
+    }
     return bad ? -1 : 0;
 }
 

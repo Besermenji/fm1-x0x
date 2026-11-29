@@ -26,3 +26,28 @@ reboot
 wait 300
 expect gate0.2 1
 expect gate0.4 0
+# settings that are damaged (not another format's): the sound and the patterns still load, the settings at
+# their defaults
+press HOME
+turn SELECT -5
+release HOME
+expect tempo 120
+tapkey w5
+param 3 0 8 99
+tap SAVE
+wait 1500
+setcut
+reboot
+wait 300
+expect tempo 125
+expect gate0.5 1
+expect gate0.2 1
+expect sound3.0.8 99
+# and the next save keeps them
+tapkey w7
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect gate0.5 1
+expect gate0.7 1
