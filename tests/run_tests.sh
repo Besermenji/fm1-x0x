@@ -50,7 +50,9 @@ run motion sh -c "$CC $W -o $OUT/motion_test tests/host/motion_test.c firmware/s
 # the DSP tables the tests below include (build/gen, as the host build makes them): a fresh checkout has none yet
 [ -f build/gen/x0x_dsp_tables.h ] || { mkdir -p build/gen && python3 tools/gen_dsp_tables.py build/gen/x0x_dsp_tables.h >/dev/null; }
 # the 303 bit for bit as its golden renders (tests/host/dsp_hash.golden): a speed-up changes no sample
-run dsp-hash sh -c "$CC $W -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/dsp_hash_test tests/host/dsp_hash_test.c firmware/src/dsp/bass303.c -lm && $OUT/dsp_hash_test tests/host/dsp_hash.golden"
+run dsp-hash sh -c "$CC $W -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/dsp_hash_test tests/host/dsp_hash_test.c firmware/src/dsp/bass303.c firmware/src/dsp/stab.c -lm && $OUT/dsp_hash_test tests/host/dsp_hash.golden"
+# the STAB: each shape's notes, silence after a release, slides, the same samples in any block sizes
+run stab sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stab_test tests/host/stab_test.c firmware/src/dsp/stab.c -lm && $OUT/stab_test"
 run stereo sh -c "$CC -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stereo_test tests/host/stereo_test.c firmware/src/dsp/master.c firmware/src/dsp/fxbus.c -lm && $OUT/stereo_test"
 run reverb sh -c "$CC $W -Wno-double-promotion -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/reverb_test tests/host/reverb_test.c -lm && $OUT/reverb_test"
 run master sh -c "$CC $W -Wno-double-promotion -o $OUT/master_test tests/host/master_test.c firmware/src/dsp/master.c -lm && $OUT/master_test"
@@ -97,7 +99,7 @@ fi
 run host-build sh host/build_host.sh
 # the MIDI CC map (engine.c): every CC its pot's own (or an alias), a value out and
 # back in unchanged (after the host build: the engine needs its generated tables)
-ENG_U="$(echo firmware/src/dsp/bass303.c \
+ENG_U="$(echo firmware/src/dsp/bass303.c firmware/src/dsp/stab.c \
     firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c \
     firmware/src/seq/pattern.c firmware/src/seq/motion.c firmware/src/app/engine.c)"
 run midicc sh -c "$CC -O2 -ffp-contract=off -std=c99 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -DX0X_HOST \

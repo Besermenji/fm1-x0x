@@ -16,7 +16,9 @@
 #include <libproc.h>
 #include <unistd.h>
 #endif
+#define X0X_DSP_TABLES_DEFINE               /* the tables fxbus.c holds in the firmware */
 #include "bass303.h"
+#include "stab.h"
 
 #define NB 256
 static uint32_t rng = 0x12345678u;
@@ -156,6 +158,45 @@ static void s303_vol(const char *name)
     result(name, h, 128 * 8 * NB);
 }
 
+/* ---- stab: every shape over a TB-3PO-like line (accents, slides, ties as held notes, rests), pots swept,
+ * random or fixed block sizes ---- */
+static void sstab(const char *name, int shape, int blk, int sweep, int seconds)
+{
+    static stab_t st;
+    static float out[NB];
+    uint64_t h = 0xCBF29CE484222325ull;
+    int t = 0, total = 44100 * seconds, step = 0, next = 0, held = 0;
+    ins0 = instr_now();
+    rng = 0x51AB51ABu ^ (uint32_t)(shape * 7919 + blk * 31 + sweep);
+    stab_init(&st);
+    stab_set(&st, STAB_SHAPE, shape);
+    while (t < total) {
+        int n = blksz(blk);
+        if (n > total - t)
+            n = total - t;
+        if (t >= next) {
+            if ((rnd() % 4) == 0 && held) {
+                stab_note_off(&st);
+                held = 0;
+            } else if ((rnd() % 3) != 0) {          /* else a tie: nothing new */
+                int note = 45 + (int)(rnd() % 24), acc = (rnd() % 3) == 0, sl = (rnd() % 4) == 0;
+                stab_note_on(&st, note, acc, sl && held);
+                held = 1;
+            }
+            next = t + 5292;
+            if (sweep && (++step % 3) == 0) {
+                int p = (int)(rnd() % STAB_NPARAMS);
+                if (p != STAB_SHAPE)
+                    stab_set(&st, p, (int)(rnd() % (unsigned)(stab_param(p)->max + 1)));
+            }
+        }
+        stab_render(&st, out, n);
+        h = fnv(h, out, n);
+        t += n;
+    }
+    result(name, h, total);
+}
+
 static void scenarios(void)
 {
     nsc = 0;
@@ -174,6 +215,11 @@ static void scenarios(void)
     s303("303_lite_sqr_rat", 1, BASS303_DRV_RAT, 1, 0, 1, 6);
     s303("303_lite_switch", 0, BASS303_DRV_SOFT, 2, 0, 1, 8);
     s303_vol("303_volume");
+    sstab("stab_min", STAB_MIN, 0, 0, 6);
+    sstab("stab_m7_sweep", STAB_M7, 0, 1, 8);
+    sstab("stab_5th_blk256", STAB_FIFTH, 256, 1, 6);
+    sstab("stab_sus4_blk1", STAB_SUS4, 1, 0, 2);
+    sstab("stab_phryg_sweep", STAB_PHRYG, 37, 1, 6);
 }
 
 int main(int argc, char **argv)

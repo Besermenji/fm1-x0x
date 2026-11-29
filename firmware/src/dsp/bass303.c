@@ -13,6 +13,7 @@
  * (pot ranges) and src/dsp/drive.h (Soft / RAT). */
 #include "bass303.h"
 #include "fastmath.h"
+#include "teebee.h"
 
 #define FSO (BASS303_SR * (float)BASS303_OS)    /* oversampled rate */
 
@@ -560,22 +561,6 @@ void bass303_all_off(bass303_t *b) { b->gate = 0; }
 
 /* ---- render ---------------------------------------------------------------------------- */
 
-/* polyBLEP residual for a unit (2-high) step at phase 0, t in [0, 1), dt = increment. The
- * divides happen only on the two samples per period next to the step. */
-static inline float blep(float t, float dt)
-{
-    float x;
-    if (t < dt) {
-        x = t / dt;
-        return x + x - x * x - 1.0f;
-    }
-    if (t > 1.0f - dt) {
-        x = (t - 1.0f) / dt;
-        return x * x + x + x + 1.0f;
-    }
-    return 0.0f;
-}
-
 #if BASS303_OS == 4                     /* (at 2x run_decim runs the sections in its own loop) */
 static inline float hb(bass303_ap_t *s, float a, float x)
 {
@@ -955,13 +940,7 @@ static BASS303_PASS void run_control(bass303_t *b, bass303_cs_t *cs, float *ab, 
         n_a = b->amp_y + amp_boost * b->env_y;
         fc = cutoff * fm_exp2f(scaler * (b->rc1_y - offset) + acc * b->rc2_y);   /* n1 = n2 = 1 */
         fc = fm_clampf(fc, 200.0f, 20000.0f);
-        /* TeeBeeFilter::calculateCoefficientsApprox4, TB_303 branch only (the a1 polynomial
-         * it computes first is overwritten there, so it is skipped) */
-        fx = fc * (0.707106781f / fso);
-        n_b0 = (0.00045522346f + 6.1922189f * fx) / (1.0f + 12.358354f * fx + 4.4156345f * (fx * fx));
-        n_k = fx * (fx * (fx * (fx * (fx * (fx + 7198.6997f) - 5837.7917f) - 476.47308f) + 614.95611f) + 213.87126f) + 16.998792f;
-        n_g2 = 2.0f * ((n_k * (1.0f / 17.0f) - 1.0f) * r + 1.0f) * (1.0f + r);
-        n_k *= r;
+        TB_COEFFS(fc, fso, r, fx, n_b0, n_k, n_g2);            /* (teebee.h) */
         if (b->snap) {                                         /* first chunk after init / idle */
             inc = n_inc; f_b0 = n_b0; k = n_k; g2 = n_g2; a = n_a;
             d_inc = d_b0 = d_k = d_g2 = d_a = 0.0f;
@@ -1060,17 +1039,8 @@ static inline __attribute__((always_inline)) void ladder_samples(bass303_t *b, c
     int i, q;
     for (i = 0; i < n; i++) {
         const float f_b0 = cs[i].f_b0, k = cs[i].k, g2 = cs[i].g2;
-        for (q = 0; q < nos; q++) {
-            float t = k * y4;                                   /* feedback through the highpass */
-            fby = fb_b0 * (t - fbx) + fb_a1 * fby;
-            fbx = t;
-            t = *x - fby;
-            y1 += 2.0f * f_b0 * (t - y1 + y2);
-            y2 += f_b0 * (y1 - 2.0f * y2 + y3);
-            y3 += f_b0 * (y2 - 2.0f * y3 + y4);
-            y4 += f_b0 * (y3 - 2.0f * y4);
-            *x++ = g2 * y4;
-        }
+        for (q = 0; q < nos; q++)
+            TB_LADDER_STEP(*x, *x++);                           /* (teebee.h) */
     }
     b->f_y1 = y1;
     b->f_y2 = y2;
