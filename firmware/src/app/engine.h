@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* X0X audio engine: the two parts, the mixer, the send FX and the master, driven by
+/* X0X audio engine: the parts, the mixer, the send FX and the master, driven by
  * the sequencer. engine_render() runs in the audio ISR; everything else is called
  * from the main loop and reaches the ISR only through the command queue, so the
  * engines' state is only ever touched by one context.

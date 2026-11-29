@@ -781,6 +781,8 @@ static void build_pages(void)
     case V_SONG:
         add_page("BAR", PR(R_SBAR, 0, 0, 0), PR(R_SPAT, PART_303A, 0, 0), PR(R_SPAT, PART_303B, 0, 0),
                  PR(R_SPAT, TRK_BAR, 0, 0));
+        add_page("BAR", PR(R_SBAR, 0, 0, 0), PR(R_SPAT, PART_STAB, 0, 0), PR(R_SPAT, PART_SUB, 0, 0),
+                 PR(R_SPAT, PART_PAD, 0, 0));
         add_page("BAR", PR(R_SBAR, 0, 0, 0), PR(R_SREP, 0, 0, 0), NONE, NONE);
         break;
     default: break;
@@ -1028,7 +1030,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         L("HOLD A STEP + SELECT: ITS CHANCE"); break;
     case B_GLO: L("SETTINGS, SAVE, CLEAR,"); L("FACTORY RESET, PERFORMANCE"); L("AGAIN: CLOSE"); break;
     case B_HOME:
-        L("THE PATTERN: BOTH PARTS"); L("AGAIN: THE SONG   + SELECT: TEMPO"); L("+ WHITE KEY: PATTERN   + SEQ: TAP");
+        L("THE PATTERN: ALL PARTS"); L("AGAIN: THE SONG   + SELECT: TEMPO"); L("+ WHITE KEY: PATTERN   + SEQ: TAP");
         L("+ REC: UNDO   + PLAY: REDO"); L("LIST: BACK   QUESTION: NO");
         break;
     case B_SAVE: {                                   /* the pattern a copy takes */
@@ -1040,7 +1042,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         break;
     }
     case B_ARP:
-        L("TB-3PO: THE 303 LINE"); L("GENERATOR (303A, 303B)");
+        L("TB-3PO: WRITES THE LINE"); L("OF THE PART ON SCREEN");
         if (gen) { L("OCT+: A NEW LINE"); L("OCT-: MUTATE IT"); }
         L("AGAIN: THE NEXT PAGE");
         break;
@@ -1055,7 +1057,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         break;
     case B_OCTDN:
     case B_OCTUP:
-        if (gen) L(b == B_OCTUP ? "A NEW 303 LINE" : "MUTATE THE LINE");
+        if (gen) L(b == B_OCTUP ? "A NEW LINE" : "MUTATE THE LINE");
         else if (kbd) { L("THE KEYBOARD'S OCTAVE"); L("LFO + OCT: A TIE  ENV + OCT: A REST"); }
         else if (ui.view == V_HOME || ui.view == V_SONG) L(b == B_OCTUP ? "PATTERNS 17-32" : "PATTERNS 1-16");
         else {
@@ -1441,7 +1443,7 @@ static void run_action(int act, int arg)
         say("PATTERN CLEARED", 0);
         break;
     }
-    case ACT_COPY: {                                  /* arg: the pattern to paste onto (both parts, */
+    case ACT_COPY: {                                  /* arg: the pattern to paste onto (every part, */
         int dst = arg & 0xFF, i, rc = 0;              /* each as it plays now) */
         for (i = 0; i < NTRACKS; i++)                 /* (the bar: its swing and lanes) */
             if (seq.ppat[i] != dst)
@@ -2100,7 +2102,7 @@ static void key_event(int k, int down)
             mute_part(bl);
         return;
     }
-    if (bl >= 0 && ui.view == V_MIX && cur_page() == 0) {   /* MIX's PARTS: black keys 1-2 pick the part */
+    if (bl >= 0 && ui.view == V_MIX && cur_page() == 0) {   /* MIX's PARTS: black keys 1-5 pick the part */
         if (down && bl < NPARTS) {
             ui.mixsel = (uint8_t)bl;
             build_pages();
@@ -2144,7 +2146,7 @@ static void list_enter(void)
     if (r.kind != R_ACT)
         return;
     if (r.a == ACT_CLEAR_PAT)
-        ask(ACT_CLEAR_PAT, 0, "CLEAR THIS PATTERN?", "BOTH PARTS");
+        ask(ACT_CLEAR_PAT, 0, "CLEAR THIS PATTERN?", "ALL PARTS");
     else if (r.a == ACT_RESET)
         ask(ACT_RESET, 0, "FACTORY RESET?", "SOUND, PATTERNS, SONG");
     else if (r.a == ACT_SONG_CLR)
@@ -3078,12 +3080,13 @@ static void draw_home(int band)
             for (s = 0; s < 16; s++)
                 if (bstep_gate(&bp->step[base + s]) != G_REST)
                     bits |= 1u << s;
-            lane(p * 16 + 1, p, bits, eng_step[TRK_BASS0 + p], bp->len, base);
+            lane(p * 13 + 1, p, bits, eng_step[TRK_BASS0 + p], bp->len, base);   /* five in the band */
         }
     }
 }
 
 /* SONG: a table of bars, twelve rows across the two bands (the first is the heading) */
+#define SONG_X(c) (52 + (c) * 30)                /* column c's centre: the parts, then PAT (the bar's) */
 static void draw_song(int band)
 {
     const song_t *sg = song();
@@ -3094,8 +3097,8 @@ static void draw_song(int band)
         if (row == 0) {                                /* the heading */
             cv_text(4, vc(&FONT_XS, y, 11), &FONT_XS, "BAR", C_GRAY);
             for (p = 0; p < NPARTS; p++)
-                text_c(58 + p * 36, vc(&FONT_XS, y, 11), &FONT_XS, PART_S[p], PART_COL[p]);
-            text_c(58 + TRK_BAR * 36, vc(&FONT_XS, y, 11), &FONT_XS, "PAT", C_GRAY);
+                text_c(SONG_X(p), vc(&FONT_XS, y, 11), &FONT_XS, PART_S[p], PART_COL[p]);
+            text_c(SONG_X(TRK_BAR), vc(&FONT_XS, y, 11), &FONT_XS, "PAT", C_GRAY);
             continue;
         }
         if (k > sg->len || k >= NSONG)
@@ -3114,11 +3117,11 @@ static void draw_song(int band)
             int muted = sg->bar[k].mute >> p & 1u;
             t[0] = 'P';
             put_i(t + 1, sg->bar[k].pat[p] + 1);
-            text_c(58 + p * 36, vc(&FONT_XS, y, 11), &FONT_XS, muted ? "-" : t, muted ? C_DIM : PART_COL[p]);
+            text_c(SONG_X(p), vc(&FONT_XS, y, 11), &FONT_XS, muted ? "-" : t, muted ? C_DIM : PART_COL[p]);
         }
         t[0] = 'P';                                    /* the bar's own pattern: its swing and FX moves */
         put_i(t + 1, sg->bar[k].pat[TRK_BAR] + 1);
-        text_c(58 + TRK_BAR * 36, vc(&FONT_XS, y, 11), &FONT_XS, t, C_GRAY);
+        text_c(SONG_X(TRK_BAR), vc(&FONT_XS, y, 11), &FONT_XS, t, C_GRAY);
         if (SONG_REP(&sg->bar[k]) > 1) {               /* a bar played more than once: x2 .. x8 */
             t[0] = 'x';
             put_i(t + 1, SONG_REP(&sg->bar[k]));
@@ -3130,7 +3133,7 @@ static void draw_song(int band)
 static void draw_fx(int band)
 {
     int p;
-    if (band == 0) {                                   /* both parts x reverb / delay */
+    if (band == 0) {                                   /* each part x reverb / delay */
         cv_text(52, 0, &FONT_XS, "REVERB", C_GRAY);
         cv_text(148, 0, &FONT_XS, "DELAY", C_GRAY);
         for (p = 0; p < NPARTS; p++) {
@@ -3593,7 +3596,7 @@ static uint16_t footer_text(const char **a, const char **b, const char **c)
         *a = "WHITE: THE BAR'S PATTERN";
         *b = "BLACK: MUTE";
     } else if (ui.view == V_MIX && cur_page() == 0) {
-        *a = "BLACK 1-2: PART";
+        *a = "BLACK 1-5: PART";
         *b = "HOME+BLK: MUTE";
     } else if (ui.view == V_FX || ui.view == V_MIX) {
         *a = "AGAIN: NEXT PAGE";
@@ -3769,6 +3772,12 @@ static void draw_knobs(void)
         }
     }
     draw_footer();
+    if (ui.view == V_PART && !is_303() && lock_step() < 0) {   /* no voice yet: no knobs, said so */
+        text_c(120, vc(&FONT_S, 22, 17), &FONT_S, "NO VOICE YET", C_GRAY);
+        text_c(120, vc(&FONT_XS, 41, 11), &FONT_XS, "NOTES OUT ONLY", C_DIM);
+        cv_commit(3, 0, KNOB_Y);
+        return;
+    }
     if (ui.view == V_SEQ && ui.held_step >= 0) {     /* SEQ: the held step's own knobs */
         static const char *const SN[4] = {"NOTE", "GATE", "ACCENT", "SLIDE"};
         static const char *const G[3] = {"REST", "NOTE", "TIE"};
@@ -4005,7 +4014,9 @@ static void sp_screen(void)
     } else {
         sp_cat(VIEW_N[ui.view]);
     }
-    if (pg.n) {
+    if (ui.view == V_PART && !is_303() && lock_step() < 0) {   /* no voice yet (draw_knobs): said so */
+        sp_cat(". NO VOICE YET, NOTES OUT ONLY");
+    } else if (pg.n) {
         uint32_t k = 0;
         knob_tag(t);
         while (k < sp_n && t[k] == sp_buf[k])

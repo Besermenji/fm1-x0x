@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1]
-PART_COLOURS = {"303A": "#4fae3a", "303B": "#2e9bd6"}
+PART_COLOURS = {"303A": "#4fae3a", "303B": "#2e9bd6", "STAB": "#d94fa6", "SUB": "#8a5cd6", "PAD": "#b8860b"}
 
 CSS = """
 :root {

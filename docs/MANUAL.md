@@ -2,9 +2,10 @@
 
 X0X turns your M-VAVE FM-1 into two 303s, in stereo, made to play beside a drum machine. Each 303
 can play its own pattern. You can arrange patterns into a song, record your knob moves, and give
-single steps a sound and a chance of their own.
+single steps a sound and a chance of their own. Beside the 303s are three more parts, STAB, SUB
+and PAD. Their sounds aren't built yet: you can write their lines, and they go out as MIDI notes.
 
-![A drawing of the FM-1 running X0X. On the left the knobs MASTER (volume), SELECT (page), PRESETS (pattern) and ALGORITHM (part), with OCT- and OCT+ below them (16 steps back and forward); the screen in the middle; on the right KNOB1 to KNOB4 (the page's four values) above two rows of buttons: FX (effects), SEL (list all), ENV (hold: accent), LFO (mixer), EDIT (sound), GLO (settings), then HOME (pattern, song), SAVE (save; hold: copy), ARP (TB-3PO), SEQ (steps), PLAY/STOP and REC (record). Below, the black keys (the first two are the two 303s: mutes and mixer) and the white keys (steps; on HOME, patterns). Section 3 lists each control.](img/fm1-panel.svg "The FM-1 (a drawing), running X0X, each control labeled")
+![A drawing of the FM-1 running X0X. On the left the knobs MASTER (volume), SELECT (page), PRESETS (pattern) and ALGORITHM (part), with OCT- and OCT+ below them (16 steps back and forward); the screen in the middle; on the right KNOB1 to KNOB4 (the page's four values) above two rows of buttons: FX (effects), SEL (list all), ENV (hold: accent), LFO (mixer), EDIT (sound), GLO (settings), then HOME (pattern, song), SAVE (save; hold: copy), ARP (TB-3PO), SEQ (steps), PLAY/STOP and REC (record). Below, the black keys (the first five are the five parts: mutes and mixer) and the white keys (steps; on HOME, patterns). Section 3 lists each control.](img/fm1-panel.svg "The FM-1 (a drawing), running X0X, each control labeled")
 
 ---
 
@@ -14,7 +15,7 @@ single steps a sound and a chance of their own.
 2. Getting started
 3. Controls
 4. The screen
-5. 303A and 303B
+5. The parts
 6. TB-3PO
 7. Patterns
 8. Recording
@@ -91,9 +92,9 @@ page. SEQ, EDIT and ARP show the part you choose with ALGORITHM.
 |---|---|
 | MASTER | Sets the volume. |
 | SELECT | Moves to the previous or next page. In a list, it moves up and down. Hold a step and turn it to set the step's chance (section 9). |
-| PRESETS | Picks the next pattern. On a 303's screens (EDIT, SEQ, TB-3PO) it changes that part only. Anywhere else, both parts and the bar. |
-| ALGORITHM | Picks the part: 303A or 303B. In a list, it changes the value. |
-| OCT-, OCT+ | Move through the steps, 16 at a time (1–16 … 49–64). On HOME and SONG, they switch between patterns 1–16 and 17–32. On the 303 keyboard, they change the octave. On TB-3PO, they mutate the line or write a new one. |
+| PRESETS | Picks the next pattern. On a part's screens (EDIT, SEQ, TB-3PO) it changes that part only. Anywhere else, every part and the bar. |
+| ALGORITHM | Picks the part: 303A, 303B, STAB, SUB or PAD. In a list, it changes the value. |
+| OCT-, OCT+ | Move through the steps, 16 at a time (1–16 … 49–64). On HOME and SONG, they switch between patterns 1–16 and 17–32. On the keyboard, they change the octave. On TB-3PO, they mutate the line or write a new one. |
 | KNOB 1–4 | Set the four values at the bottom of the screen. Each click is one step, however quickly you turn a few, and when you spin them they speed up. Hold ENV and turn one to put it back to its default. |
 | FX | Opens the reverb and the delay. |
 | SEL | Shows everything on this screen as a list, including the settings that are on no page (see Lists). In a question, it means yes. |
@@ -101,14 +102,14 @@ page. SEQ, EDIT and ARP show the part you choose with ALGORITHM.
 | LFO | Opens the mixer and the master. Hold it while you press keys to add a slide. |
 | EDIT | Opens the selected part's sound. The keys still write its steps. |
 | GLO | Opens the settings. Press it again to close them. |
-| HOME | Opens the pattern: both parts, which pattern they play, and their mutes. Press it again for the song, and again to come back. In a list, it goes back. In a question, it means no. |
+| HOME | Opens the pattern: the parts, which pattern they play, and their mutes. Press it again for the song, and again to come back. In a list, it goes back. In a question, it means no. |
 | SAVE | Saves everything (while it plays, when you stop). Hold it to copy the pattern, then press a white key to paste it. |
 | ARP | Opens TB-3PO, which writes 303 lines for you. |
 | SEQ | Opens the selected part's steps, with its LENGTH, RATE, DIRECTION and TRANSPOSE. |
 | PLAY | Starts and stops. |
-| REC | Turns recording on and off. It records notes, knob moves, and on the SONG screen the song. On a 303's screens, the keys become a keyboard while it's on. |
+| REC | Turns recording on and off. It records notes, knob moves, and on the SONG screen the song. On a part's screens, the keys become a keyboard while it's on. |
 | White keys | Pick steps. On HOME, they pick patterns. On MASTER and FX, they do nothing. |
-| Black keys | The first two are 303A and 303B: on HOME and SONG they mute a part, and on the mixer they pick one. On the 303 keyboard, all the black keys play notes. |
+| Black keys | The first five are the parts (303A, 303B, STAB, SUB, PAD): on HOME and SONG they mute a part, and on the mixer they pick one. On the keyboard, all the black keys play notes. |
 
 **Hold HOME** for these shortcuts:
 
@@ -116,9 +117,9 @@ page. SEQ, EDIT and ARP show the part you choose with ALGORITHM.
 - Hold HOME and turn SELECT to set the tempo.
 - Hold HOME and tap SEQ in time to tap the tempo.
 - Hold HOME and press a white key to pick a pattern from any screen.
-- Hold HOME and press black key 1 or 2 to mute a part on the mixer's PARTS page.
+- Hold HOME and press one of black keys 1 to 5 to mute a part on the mixer's PARTS page.
 
-![The keys: white keys 1 to 16 are steps 1 to 16 (on HOME, patterns). Black keys 1 and 2 are 303A and 303B (on HOME and SONG their mutes, on the mixer the part the knobs set).](img/fm1-keys.svg "What the keys do")
+![The keys: white keys 1 to 16 are steps 1 to 16 (on HOME, patterns). Black keys 1 to 5 are 303A, 303B, STAB, SUB and PAD (on HOME and SONG their mutes, on the mixer the part the knobs set).](img/fm1-keys.svg "What the keys do")
 
 In Felucca, the SEL button is labeled SCL.
 
@@ -173,7 +174,7 @@ choose.
 The **top line** shows, from left to right:
 
 - The part, in its color (303A green, 303B blue). If you're not
-  on the sound, the screen comes next: SEQ, TB-3PO, or KEYS while the 303 keyboard is on.
+  on the sound, the screen comes next: SEQ, TB-3PO, or KEYS while the keyboard is on.
 - The pattern playing, such as P3. P3 >5 means pattern 5 is coming up next. On a part longer than
   16 steps, the steps the white keys show come after it (33-48).
 - The tempo. It turns amber when X0X follows an external MIDI clock.
@@ -200,9 +201,15 @@ MUTE). Until you first press a button, it says HOLD ANY BUTTON: WHAT IT DOES.
 
 ---
 
-## 5. 303A and 303B
+## 5. The parts
 
-There are two identical 303s, and each has its own sound and its own line.
+There are five parts: two identical 303s, then STAB, SUB and PAD. Each has its own line, and each
+303 has its own sound. Everything below about steps, long notes, the keyboard, SEQ and TB-3PO works
+the same for every part.
+
+**STAB, SUB and PAD** have no sound of their own yet: their sound page (EDIT) says NO VOICE YET.
+Their steps, mutes, song, motion and chance work, and their notes go out on NOTES OUT, on MIDI
+channels 4, 5 and 6. Their MIX strip is ready for when their sounds arrive.
 
 **Steps.** Press a white key to turn that step on, and tap it again to turn it off. To edit a
 step, press SEQ, hold the step's key and turn the knobs. KNOB 1 sets the note, KNOB 2 the gate
@@ -224,21 +231,21 @@ then SLIDE, which holds the note until the next one and glides into it.
 
 **Keyboard.** Press REC and all 27 keys become a keyboard, and KEYS shows on the top line. The
 notes you play are written: step by step while the pattern is stopped, and live while it plays.
-OCT- and OCT+ change the octave. Play a key while you still hold another, and the 303 slides
+OCT- and OCT+ change the octave. Play a key while you still hold another, and the line slides
 between them, and the slide is written too. While the pattern plays, a note lasts as long as you
 hold its key, written as ties (see Long notes). Press REC again to go back to steps.
 
-**Free play.** To play the 303 without writing anything, press SEQ, turn SELECT to the KEYS page
-and set FREE PLAY to ON. Now the keys play the 303 on every 303 screen, stopped or playing, so you
+**Free play.** To play a part without writing anything, press SEQ, turn SELECT to the KEYS page
+and set FREE PLAY to ON. Now the keys play the part on all its screens, stopped or playing, so you
 can try out lines and turn EDIT's knobs as you go. The top line says FREE PLAY. Nothing is written
 until you press REC, which records as above. Set FREE PLAY back to OFF to get the steps back. Each
-303 has its own FREE PLAY, and both are off when you switch on.
+part has its own FREE PLAY, and all are off when you switch on.
 
-**The pages.** EDIT has two pages. TONE has CUTOFF, RESO, ENVMOD and DECAY, and VOICE has ACCENT,
+**The pages.** On a 303, EDIT has two pages. TONE has CUTOFF, RESO, ENVMOD and DECAY, and VOICE has ACCENT,
 WAVE (saw or square), DRIVE and SLIDE time. TUNE, VOLUME, DRIVE TYPE (off, soft or RAT) and ACCENT
 DECAY are in SEL's list. SEQ has the line's LENGTH (1–64 steps), RATE, DIRECTION (forward,
 reverse, ping-pong or random) and TRANSPOSE. Its last page, GROOVE, has SWING, which is the
-bar's and swings both parts (section 7). Each 303's level, pan and sends are on the mixer
+bar's and swings every part (section 7). Each part's level, pan and sends are on the mixer
 (LFO).
 
 A pattern can be up to 64 steps long. The white keys show 16 at a time. Press OCT+ to move to the
@@ -278,7 +285,7 @@ To edit the line by hand, press SEQ. To shape its sound, press EDIT.
 
 ## 7. Patterns
 
-![HOME, pattern P1 at 125 BPM: a row of pattern slots, then a line of steps for each part: 303A and 303B. The PERFORM knobs: TEMPO 125 bpm, SWING 50%, FILTER OFF.](img/screen-home.png "HOME")
+![HOME, pattern P1 at 125 BPM: a row of pattern slots, then a line of steps for each part: 303A, 303B, STAB, SUB and PAD. The PERFORM knobs: TEMPO 125 bpm, SWING 50%, FILTER OFF.](img/screen-home.png "HOME")
 
 There are 32 patterns. A pattern holds each part's steps, length and rate, and any knob motion,
 p-locks and probabilities. Sounds, effects and master settings aren't part of a pattern, so they
@@ -297,30 +304,30 @@ and dim otherwise.
 
 **Choosing patterns**
 
-- To change both parts and the bar, press a white key on HOME or turn PRESETS there. From any
+- To change every part and the bar, press a white key on HOME or turn PRESETS there. From any
   other screen, hold HOME and press a white key.
 - To change one part, turn PRESETS on that part's screens (EDIT, SEQ, TB-3PO).
-- To play a chain, hold two white keys at once on HOME. Both parts and the bar play each pattern
+- To play a chain, hold two white keys at once on HOME. Every part and the bar play each pattern
   from the first to the second, a bar each, then start again. Choosing a single pattern ends the
   chain.
 
 While it plays, the new pattern starts when the current bar ends. When it's stopped, the new
-pattern takes over at once. A part that changes pattern starts again from step 1, and the other
-carries on.
+pattern takes over at once. A part that changes pattern starts again from step 1, and the others
+carry on.
 
 **Copy and paste.** Hold SAVE, and the top line says P1 COPIED. Press a white key to paste onto
-that pattern (P1 PASTED TO P2). This pastes both parts and the bar, as they're playing now. If the
+that pattern (P1 PASTED TO P2). This pastes every part and the bar, as they're playing now. If the
 pattern you paste onto has notes, X0X asks first. While you hold SAVE, OCT- and OCT+ switch
 between patterns 1–16 and 17–32.
 
-**Clearing.** Hold SAVE and press REC to clear the selected part in its pattern. To clear both,
+**Clearing.** Hold SAVE and press REC to clear the selected part in its pattern. To clear them all,
 with the bar's swing and knob motion, use GLO > CLEAR PATTERN.
 
-**Muting.** On HOME, black keys 1 and 2 mute and unmute the parts. Mutes aren't saved, except
+**Muting.** On HOME, black keys 1 to 5 mute and unmute the parts. Mutes aren't saved, except
 inside a song.
 
 **Lengths and swing.** Parts can have different lengths, so they drift against each other and
-against the bar. Swing delays every second 16th note for both parts: 50% is straight, and 75% is
+against the bar. Swing delays every second 16th note for every part: 50% is straight, and 75% is
 the most.
 
 HOME's knobs are for playing live: TEMPO, SWING, and the master's FILTER.
@@ -411,18 +418,18 @@ changes pattern.
 
 ## 10. Song
 
-![The SONG screen, song S3 at 120 BPM, with columns for 303A, 303B and PAT: bar 1 plays P1 in all three, bar 2 P2 (303B P5), bar 3 P1 with 303B muted, and bar 4 is END; bar 3 is playing. The BAR knobs: BAR 1, 303A P1, 303B P1, PAT P1.](img/screen-song.png "SONG")
+![The SONG screen, song S3 at 120 BPM, with columns for 303A, 303B, STAB, SUB, PAD and PAT: bar 1 plays P1 in all of them, bar 2 P2 (303B P5), bar 3 P1 with 303B muted, and bar 4 is END; bar 3 is playing. The BAR knobs: BAR 1, 303A P1, 303B P1, PAT P1.](img/screen-song.png "SONG")
 
 A song is a list of up to 192 bars. Each bar says which pattern each part plays, which pattern the
 bar itself plays (the PAT column: its swing and the effects' and master's knob motion), and which
 parts are muted. To open the song, press HOME twice. Press HOME again to come back to the pattern.
 
-- To **write bars**, press a white key. The selected bar gets that pattern for both parts and PAT,
+- To **write bars**, press a white key. The selected bar gets that pattern for every part and PAT,
   and the next bar is selected. Press keys at the end of the song to add new bars.
 - To **edit a bar**, turn KNOB 1 to select it, then use the other knobs to set each part's pattern
-  and PAT for that bar.
-- To **mute parts in a bar**, press black key 1 or 2.
-- To **repeat a bar**, turn SELECT to the SONG screen's second page. REPEAT plays the selected bar
+  and PAT for that bar. The BAR knobs take two pages: 303A, 303B and PAT, then STAB, SUB and PAD.
+- To **mute parts in a bar**, press black keys 1 to 5.
+- To **repeat a bar**, turn SELECT to the SONG screen's third page. REPEAT plays the selected bar
   up to 8 times, and x2 … x8 shows at the end of its row, so four bars of the same pattern take
   one row.
 - To **play the song**, press PLAY on the SONG screen. The song starts at the selected bar and
@@ -440,9 +447,9 @@ Press SEL on the SONG screen for LENGTH, INSERT BAR, DELETE BAR and CLEAR SONG.
 
 ## 11. Effects
 
-![The FX screen: REVERB and DELAY sends for 303A and 303B as bars; DELAY 1/8. TAPE, FEEDBACK 40%, REVERB 57. The REVERB knobs: DECAY 73, TONE 57.](img/screen-fx.png "FX")
+![The FX screen: REVERB and DELAY sends for 303A, 303B, STAB, SUB and PAD as bars; DELAY 1/8. TAPE, FEEDBACK 40%, REVERB 57. The REVERB knobs: DECAY 73, TONE 57.](img/screen-fx.png "FX")
 
-There is one reverb and one delay, and both parts can send to both. Each part's sends are on the
+There is one reverb and one delay, and every part can send to both. Each part's sends are on the
 mixer's PARTS page (LFO). FX shows how much each part sends, and it has two pages:
 
 - REVERB has DECAY and TONE. It's a smooth stereo reverb, so whatever you send it comes back wide.
@@ -464,10 +471,10 @@ right, and in between they sit closer together. A new project starts at 20, a na
 Press LFO to open the mixer, and press it again (or turn SELECT) for its two pages. The red bar
 on the right shows the compressor's gain reduction.
 
-- On **PARTS**, press black key 1 or 2 to pick 303A or 303B, and the knobs set its LEVEL, PAN, REV
-  and DLY. Turning ALGORITHM picks the part too. Hold HOME and press black key 1 or 2 to mute or
-  unmute it. The key lights show which part the knobs set: it's bright (blinking while muted), the
-  other is dim, and a muted one is dark.
+- On **PARTS**, press one of black keys 1 to 5 to pick a part, and the knobs set its LEVEL, PAN,
+  REV and DLY. Turning ALGORITHM picks the part too. Hold HOME and press the part's black key to
+  mute or unmute it. The key lights show which part the knobs set: it's bright (blinking while
+  muted), the others are dim, and a muted one is dark.
 - On **MASTER**, three knobs work on the whole mix. The screen shows the output level over the last
   couple of seconds, so you can see the compressor working.
 
@@ -507,7 +514,7 @@ Press GLO for these settings, in six sections (MIDI, PC MAP, AUDIO, KEYS AND SCR
 |---|---|
 | CLOCK OUT | Sends MIDI clock and start/stop messages. |
 | NOTES OUT | Sends the patterns out as MIDI notes. |
-| 303A, 303B MIDI CH | Sets each part's MIDI channel, for notes and CCs in and out. Choose 1–16, or OFF to ignore incoming notes and CCs for that part (and send none). |
+| 303A, 303B, STAB, SUB, PAD MIDI CH | Sets each part's MIDI channel, for notes and CCs in and out. Choose 1–16, or OFF to ignore incoming notes and CCs for that part (and send none). |
 | CC OUT | At OFF (the default), X0X sends no CCs. At KNOBS, the knobs you turn go out as CCs. At ALL, what knob motion and p-locks play goes out too. For details, see section 14. |
 | MIX MIDI CH | Sets the channel for the mixer's levels, the effects and the master: 1 (the default) to 16, or OFF. |
 | PC IN CH | Sets the channel X0X takes Program Changes on, 1–16, to follow another box's pattern changes through the PC MAP. At OFF (the default), it ignores them. See section 14. |
@@ -515,11 +522,11 @@ Press GLO for these settings, in six sections (MIDI, PC MAP, AUDIO, KEYS AND SCR
 | OUTPUT | NORMAL, or LOUD, which gives 6 dB more at the headphones and line out (and USB audio), for headphones that need it. The master's LIMIT (on by default) keeps it from clipping. |
 | USB AUDIO | At FOLLOWS KNOB (the default), USB audio is as loud as the FM-1, MASTER knob and all. At FULL, USB audio stays at full level whatever the knob says, so you can record over the cable with the speaker turned down. |
 | LIGHTS | At ON, the key lights show the steps, and the unlit buttons glow dimly so you can read them. At KEYS, you get the key lights only. At OFF, neither. |
-| KEY SOUND | At STOPPED (the default), editing a step is silent while the pattern plays, unless REC is on. At ALWAYS, you always hear it. The 303 keyboard always plays either way. |
+| KEY SOUND | At STOPPED (the default), editing a step is silent while the pattern plays, unless REC is on. At ALWAYS, you always hear it. The keyboard always plays either way. |
 | THEME | Sets the screen's color: green, amber, cyan, red or mono. |
 | SAVE PROJECT | Saves everything. |
 | AUTOSAVE | At ON (the default), changes are saved by themselves while the pattern is stopped, once nothing has been touched for four seconds. At OFF, only SAVE saves. |
-| CLEAR PATTERN | Clears both parts of the current pattern, with the bar's swing and knob motion. |
+| CLEAR PATTERN | Clears every part of the current pattern, with the bar's swing and knob motion. |
 | FACTORY RESET | Goes back to the factory sounds and empty patterns, with no song, no knob motion and an empty PC MAP. PC IN CH and the MIDI channels stay as they are. Your saved project is kept until you save over it. |
 | PERFORMANCE | Opens the performance page (below). |
 | 2ND CORE | At ON (the default), X0X uses both of the FM-1's processor cores. At OFF, it uses one. The change takes effect the next time you switch on. X0X sets it to OFF by itself if it crashes with two cores (see the performance page, below). |
@@ -644,9 +651,10 @@ part listens on its own channel. These are the defaults:
 |---|---|
 | Channel 2 | 303A. Overlapping notes slide, and a velocity of 100 or more plays an accent. |
 | Channel 3 | 303B, in the same way. |
+| Channels 4, 5, 6 | STAB, SUB and PAD. They have no voice yet, so incoming notes there play nothing. |
 | Clock | X0X follows an incoming MIDI clock automatically, and goes back to its own tempo half a second after the clock stops. Start, Stop and Continue start and stop the patterns. |
 
-Use GLO to set each part's channel (303A MIDI CH and 303B MIDI CH), or OFF to ignore its notes. That's
+Use GLO to set each part's channel (303A MIDI CH to PAD MIDI CH), or OFF to ignore its notes. That's
 useful when another box sends you its clock with notes on the same channels. X0X can also send
 MIDI. It sends clock and start/stop when CLOCK OUT is on, and the patterns as notes on each part's
 channel when NOTES OUT is on.
@@ -663,7 +671,7 @@ each Program Change can play one of X0X's patterns:
 1. Choose a pattern on the other box. Its Program Change shows as PC in the PC MAP.
 2. Turn SELECT to PATTERN and turn ALGORITHM to choose the pattern X0X plays for it.
 
-Now a mapped Program Change works like turning PRESETS on HOME: both parts and the bar change to
+Now a mapped Program Change works like turning PRESETS on HOME: every part and the bar change to
 that pattern when the current bar ends, or at once when it's stopped, and a chain ends. HOME shows the
 coming pattern. A Program Change that the map leaves at "-", or one on another channel, changes
 nothing. To have X0X go quiet for one of the other box's patterns, map it to an empty pattern.
@@ -680,15 +688,18 @@ it plays, the CC records knob motion. Otherwise it sets the knob, and if the kno
 the pattern, the CC wins over it for one pass. A sweep of CCs is one undo step. The map is fixed,
 with no MIDI learn. Its first banks match CTL-1's, so CTL-1 plays these knobs as it comes.
 
-On a part's channel (303A on 2, 303B on 3):
+On a part's channel (303A on 2, 303B on 3, STAB on 4, SUB on 5, PAD on 6):
 
-| CC | 303A and 303B |
+| CC | The part |
 |---|---|
 | 7, 10, 91, 93 | The part's level, pan, reverb send and delay send |
 | 16–19 | CUTOFF, RESO, ENVMOD, DECAY |
 | 20–23 | ACCENT, WAVE, DRIVE, SLIDE |
 | 24–27 | TUNE, VOLUME, DRVTYP, ACCDEC |
 | 74, 71, 75 | CUTOFF, RESO, DECAY again (taken in, never sent) |
+
+The rows from 16 on are the 303s'. For now, STAB, SUB and PAD answer only their level, pan and
+sends (7, 10, 91 and 93).
 
 On MIX MIDI CH:
 
@@ -698,7 +709,7 @@ On MIX MIDI CH:
 | 74, 71 | The master's FILTER again, and its RESO |
 | 20, 21 | The reverb's DECAY and TONE |
 | 22–25 | The delay's TIME, FEEDBACK, TONE and TAPE |
-| 102, 103 | The level of 303A and 303B |
+| 102–106 | The levels of 303A, 303B, STAB, SUB and PAD |
 
 A switch such as WAVE flips at 64. CC 120 (all sound off) and CC 123 (all notes off) on a part's
 channel let go of the notes that MIDI holds there.
@@ -706,7 +717,7 @@ channel let go of the notes that MIDI holds there.
 X0X sends CCs when CC OUT (GLO) is on. With KNOBS, it sends a knob's CC each time you change it by
 hand, whether with a knob, a row in a SEL list, or ENV and a knob. A CC that came in is never sent
 back, so a DAW that echoes MIDI doesn't loop. A part's level goes out twice, as CC 7 on the part's
-channel and as 102 or 103 on MIX MIDI CH. ALL also sends what knob motion and p-locks play, so X0X's
+channel and as 102 to 106 on MIX MIDI CH. ALL also sends what knob motion and p-locks play, so X0X's
 lanes can drive other synths. The lanes send at most 4 CCs every 6 ms, and only while there is
 room left for the notes, so a busy pattern never loses a note to its CCs. In ALL, a CC that comes
 back with the value a lane just sent is ignored.

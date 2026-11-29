@@ -79,3 +79,12 @@ wait 600
 expect peak_db_min -40
 midi 81 3C 00
 wait 300
+# a screen reader on a voiceless part's sound page: told there is no voice, not an empty page name
+turn ALGO 2
+expect part 2
+listen
+wait 300
+where
+wait 600
+said STAB. NO VOICE YET, NOTES OUT ONLY
+wait 300

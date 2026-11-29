@@ -182,7 +182,7 @@ const DOES = { MASTER: "Volume.", SELECT: "Page.", PRESETS: "Pattern.", ALGORITH
   "OCT-": "16 steps back.", "OCT+": "16 steps forward.", FX: "Effects.", SEL: "List all.", ENV: "Hold: accent.", LFO: "Mixer.",
   EDIT: "Sound.", GLO: "Settings.", HOME: "Pattern, song.", SAVE: "Save; hold: copy.", ARP: "TB-3PO.", SEQ: "Steps.",
   PLAY: "Play and stop.", REC: "Record." };
-const BLACK_DOES = ["303A: on HOME and SONG, mute it; on the mixer, pick it.", "303B: on HOME and SONG, mute it; on the mixer, pick it."];
+const BLACK_DOES = ["303A", "303B", "STAB", "SUB", "PAD"].map((p) => `${p}: on HOME and SONG, mute it; on the mixer, pick it.`);
 const SPOKEN = { "OCT-": "OCT minus", "OCT+": "OCT plus" };
 
 const $ = (id) => document.getElementById(id);
@@ -252,7 +252,7 @@ const keys = [];
   BLACK_AFTER.forEach((a, k) => {
     const g = el("g", { class: "ctl" });
     el("rect", { x: x0 + 12 + (a + 1) * pitch - kw / 2, y: y0 + h * 0.06, width: kw, height: h * 0.33, rx: kw / 2, fill: KEY_B, class: "keyface black" }, g);
-    keys[BLACK_K[k]] = { g, label: `Black key ${k + 1}`, does: BLACK_DOES[k] || "With REC on, a note of the 303 keyboard." };
+    keys[BLACK_K[k]] = { g, label: `Black key ${k + 1}`, does: BLACK_DOES[k] || "With REC on, a note of the keyboard." };
   });
 })(36, 340, 928, 270);
 
