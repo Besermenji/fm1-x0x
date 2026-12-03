@@ -28,7 +28,7 @@ static const x0x_param_t params[STAB_NPARAMS] = {
     { "Reso", 127, 45, 0 },          /* 0 .. 100 % */
     { "EnvMod", 127, 64, 0 },        /* 0 .. 5 octaves */
     { "FDecay", 127, 45, 0 },        /* the filter's: 20 ms .. 8 s */
-    { "Shape", STAB_NSHAPES - 1, STAB_MIN, shape_names },
+    { "Shape", STAB_NSHAPES - 1, STAB_M7, shape_names },
     { "Attack", 127, 0, 0 },         /* 1 ms .. 4 s, to full */
     { "Decay", 127, 55, 0 },         /* 10 ms .. 8 s */
     { "Volume", 127, 110, 0 },       /* -60 .. 0 dB, as the 303's; 110 = the factory 303s' */

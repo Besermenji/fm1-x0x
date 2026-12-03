@@ -35,7 +35,7 @@ LANDING = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>X0X for the FM-1</title>
-<meta name="description" content="X0X is firmware for the M-VAVE FM-1, with two 303s and TB-3PO.">
+<meta name="description" content="X0X is firmware for the M-VAVE FM-1, with two 303s, a chord STAB and TB-3PO.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
@@ -70,8 +70,8 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 <body>
 <main>
 <h1>X0X</h1>
-<p class="lede">X0X is firmware for the M-VAVE FM-1. It plays two 303s, and TB-3PO writes their lines for
-you. Write patterns, arrange them into a song and record your knob moves.</p>
+<p class="lede">X0X is firmware for the M-VAVE FM-1. It plays two 303s and a chord STAB, and TB-3PO writes their
+lines for you. Write patterns, arrange them into a song and record your knob moves.</p>
 <div class="status">X0X installs and uninstalls the way Felucca does, and the installer can put M-VAVE's own firmware back. You
 install it at your own risk.</div>
 <nav class="ways" aria-label="Get X0X">

@@ -1,9 +1,9 @@
 # X0X
 
-X0X turns your M-VAVE FM-1 into two 303s, in stereo, made to play beside a drum machine. Each 303
-can play its own pattern. You can arrange patterns into a song, record your knob moves, and give
-single steps a sound and a chance of their own. Beside the 303s are three more parts, STAB, SUB
-and PAD. Their sounds aren't built yet: you can write their lines, and they go out as MIDI notes.
+X0X turns your M-VAVE FM-1 into two 303s and a chord STAB, in stereo, made to play beside a drum
+machine. Each part can play its own pattern. You can arrange patterns into a song, record your knob
+moves, and give single steps a sound and a chance of their own. There are two more parts, SUB and
+PAD. Their sounds aren't built yet: you can write their lines, and they go out as MIDI notes.
 
 ![A drawing of the FM-1 running X0X. On the left the knobs MASTER (volume), SELECT (page), PRESETS (pattern) and ALGORITHM (part), with OCT- and OCT+ below them (16 steps back and forward); the screen in the middle; on the right KNOB1 to KNOB4 (the page's four values) above two rows of buttons: FX (effects), SEL (list all), ENV (hold: accent), LFO (mixer), EDIT (sound), GLO (settings), then HOME (pattern, song), SAVE (save; hold: copy), ARP (TB-3PO), SEQ (steps), PLAY/STOP and REC (record). Below, the black keys (the first five are the five parts: mutes and mixer) and the white keys (steps; on HOME, patterns). Section 3 lists each control.](img/fm1-panel.svg "The FM-1 (a drawing), running X0X, each control labeled")
 
@@ -45,9 +45,12 @@ Don't unplug the FM-1 while it's writing. When it finishes, it restarts into X0X
 
 An update keeps your project, the patterns, sounds, song and settings, unless the new version
 changes how they're saved. If only the sounds or patterns can't be loaded, they start from the
-defaults and your settings and PC MAP are kept. Projects saved by X0X 1.3 or earlier don't load:
-you start with an empty project. Installing another firmware doesn't keep your project either,
-because that firmware keeps its own things in the same memory.
+defaults and your settings and PC MAP are kept. If only the settings can't be loaded, they start
+from their defaults and your sounds and patterns are kept. Version 1.5 changes how sounds and
+patterns are saved: after updating from 1.4 or 1.4.1, both start empty, and your settings and PC
+MAP are kept. Projects saved by X0X 1.3 or earlier don't load: you start with an empty project.
+Installing another firmware doesn't keep your project either, because that firmware keeps its own
+things in the same memory.
 
 To go back to M-VAVE's firmware, install its FM-1 file the same way, or use M-VAVE's own updater,
 M-UPGRADE.
@@ -203,13 +206,19 @@ MUTE). Until you first press a button, it says HOLD ANY BUTTON: WHAT IT DOES.
 
 ## 5. The parts
 
-There are five parts: two identical 303s, then STAB, SUB and PAD. Each has its own line, and each
-303 has its own sound. Everything below about steps, long notes, the keyboard, SEQ and TB-3PO works
-the same for every part.
+There are five parts: two identical 303s, then STAB, SUB and PAD. Each has its own line, and the
+303s and the STAB each have their own sound. Everything below about steps, long notes, the keyboard,
+SEQ and TB-3PO works the same for every part.
 
-**STAB, SUB and PAD** have no sound of their own yet: their sound page (EDIT) says NO VOICE YET.
+**The STAB** plays chords. A step's note is the root, and SHAPE picks the chord on it. It plays one
+chord at a time and follows the 303s' rules: a tie holds the chord, a slide glides every note to
+the next chord without starting the envelopes again, and an accent is louder and sweeps the filter
+further. TB-3PO writes lines for it too, with fewer notes, accents and slides than for a 303. Its
+factory sound sends it to the reverb and delay.
+
+**SUB and PAD** have no sound of their own yet: their sound page (EDIT) says NO VOICE YET.
 Their steps, mutes, song, motion and chance work, and their notes go out on NOTES OUT, on MIDI
-channels 4, 5 and 6. Their MIX strip is ready for when their sounds arrive.
+channels 5 and 6. Their MIX strip is ready for when their sounds arrive.
 
 **Steps.** Press a white key to turn that step on, and tap it again to turn it off. To edit a
 step, press SEQ, hold the step's key and turn the knobs. KNOB 1 sets the note, KNOB 2 the gate
@@ -248,6 +257,11 @@ reverse, ping-pong or random) and TRANSPOSE. Its last page, GROOVE, has SWING, w
 bar's and swings every part (section 7). Each part's level, pan and sends are on the mixer
 (LFO).
 
+On the STAB, EDIT has three pages. TONE has CUTOFF, RESO, ENVMOD and FDECAY (the filter envelope's
+decay). CHORD has SHAPE (Min, m7, 5th, Sus4 or Phryg, the Phrygian flat second), ATTACK, DECAY and
+VOLUME. ENV has SUSTN, REL, DETUNE and DRIVE. SHAPE starts at m7. With SUSTN at 0 the chord is a
+short stab; turn it up and it holds as long as the note.
+
 A pattern can be up to 64 steps long. The white keys show 16 at a time. Press OCT+ to move to the
 next 16 and OCT- to go back, and the top line shows which 16 you're on.
 
@@ -259,7 +273,7 @@ so it sets the level without changing how hard the drive is hit.
 
 ## 6. TB-3PO
 
-TB-3PO writes 303 lines for you. To use it, pick a 303 with ALGORITHM and press ARP.
+TB-3PO writes 303 lines for you. To use it, pick a part with ALGORITHM and press ARP.
 
 ![303A with TB-3PO: the generated line on the piano roll, A MIN, SEED A2C4. The P1 GENERATE knobs: DENS 70%, ACCENT 40%, SLIDE 25%, OCTS 2. At the bottom: OCT+: NEW LINE, OCT-: MUTATE.](img/screen-tb3po.png "TB-3PO")
 
@@ -374,9 +388,9 @@ step.
 - If you turn the knob without REC, you take over for one pass of the pattern, and then the
   recording plays again.
 - **To clear a knob's motion,** hold SAVE and turn the knob.
-- Motion belongs to a part's pattern. The 303's knobs record into the 303's pattern, and the
-  effects and master into the bar's (section 7). Copying or clearing a pattern copies or clears its motion
-  too.
+- Motion belongs to a part's pattern. A part's knobs record into that part's pattern, and the
+  effects and master into the bar's (section 7). Copying or clearing a pattern copies or clears its
+  motion too.
 - When you stop, every knob goes back to its own setting.
 
 ### P-locks
@@ -542,6 +556,9 @@ Anything unsaved is lost when you switch off.
 With **AUTOSAVE** on (the default), you'll rarely need SAVE. Whenever the pattern is stopped and
 nothing has been touched for four seconds, X0X saves and says AUTOSAVED.
 
+If the saved settings are ever damaged, X0X starts them from their defaults and keeps your sounds
+and patterns.
+
 > **X0X never saves while playing.** Saving pauses the sound for a moment, because the FM-1 plays
 > from the same memory it saves to. So if you press SAVE while it plays, it says SAVES WHEN
 > STOPPED and saves when you stop.
@@ -561,14 +578,15 @@ GLO > PERFORMANCE shows how hard the FM-1 is working, updated every second. You'
 load and its peak, any dropouts, and how much of the processor each part is using.
 
 For a proper measurement, press SEL and choose RUN PERF TEST. X0X plays three patterns of its own
-for about 15 seconds, from a simple loop up to everything as busy as it gets. Then it puts your
-project back exactly as it was and shows the results. Press HOME or PLAY to stop the test early.
+for about 15 seconds: ONE 303, BOTH 303S, then 303S+STAB, both 303s and the STAB as busy as they
+get. Then it puts your project back exactly as it was and shows the results. Press HOME or PLAY to
+stop the test early.
 
-X0X uses both of the FM-1's processor cores. 303B plays on the second core, so 303B's share on
-the performance page is the time the first core waits for it. CORE 2 is the second core's own
-work, with its busiest moment in brackets. The test's results show each core in its own column,
-1ST CORE and 2ND CORE. On one FM-1, each of the test's three patterns (one 303, both, and both at
-their busiest) took about 30% of the first core.
+X0X uses both of the FM-1's processor cores. 303B and the STAB play on the second core, so the
+303B+STAB share on the performance page is the time the first core waits for them. CORE 2 is the
+second core's own work, with its busiest moment in brackets. The test's results show each core in
+its own column, 1ST CORE and 2ND CORE. On one FM-1, with one or both 303s playing, the first core
+was about 30% busy.
 
 The top right of the performance page says 2 CORES. On some FM-1s the second core reads its work
 wrongly. X0X notices the first time and carries on with one core, and the page says 1 CORE: BAD
@@ -587,10 +605,11 @@ Under the cores, the page shows the voltages X0X runs the processor's two suppli
 1.60V, the same as M-VAVE's own firmware. The FM-1's boot loader starts them lower, at 1.26 /
 1.40V. At those voltages, some FM-1s misread their memory when both cores are busy.
 
-When the FM-1 gets close to its limit, X0X lightens the load by itself instead of dropping out.
-The 303s stop oversampling, so bright, resonant notes get a touch grittier. While this is happening, GUARD lights up in amber next to the
-audio load, and it switches off again after three quiet seconds. The performance page counts how
-often it has kicked in (GUARD 3x).
+When the FM-1 gets close to its limit, X0X lightens the load by itself instead of dropping out. The
+303s stop oversampling, so bright, resonant notes get a touch grittier (the STAB never oversamples,
+so it sounds the same). While this is happening, GUARD lights up in amber next to the audio load,
+and it switches off again after three quiet seconds. The performance page counts how often it has
+kicked in (GUARD 3x).
 
 If X0X drops out on one of your patterns, a photo of the test results and of the pattern is the
 most useful thing you can send.
@@ -651,7 +670,8 @@ part listens on its own channel. These are the defaults:
 |---|---|
 | Channel 2 | 303A. Overlapping notes slide, and a velocity of 100 or more plays an accent. |
 | Channel 3 | 303B, in the same way. |
-| Channels 4, 5, 6 | STAB, SUB and PAD. They have no voice yet, so incoming notes there play nothing. |
+| Channel 4 | The STAB. A note is the chord's root. Overlapping notes slide, and a velocity of 100 or more plays an accent. |
+| Channels 5, 6 | SUB and PAD. They have no voice yet, so incoming notes there play nothing. |
 | Clock | X0X follows an incoming MIDI clock automatically, and goes back to its own tempo half a second after the clock stops. Start, Stop and Continue start and stop the patterns. |
 
 Use GLO to set each part's channel (303A MIDI CH to PAD MIDI CH), or OFF to ignore its notes. That's
@@ -690,15 +710,15 @@ with no MIDI learn. Its first banks match CTL-1's, so CTL-1 plays these knobs as
 
 On a part's channel (303A on 2, 303B on 3, STAB on 4, SUB on 5, PAD on 6):
 
-| CC | The part |
-|---|---|
-| 7, 10, 91, 93 | The part's level, pan, reverb send and delay send |
-| 16–19 | CUTOFF, RESO, ENVMOD, DECAY |
-| 20–23 | ACCENT, WAVE, DRIVE, SLIDE |
-| 24–27 | TUNE, VOLUME, DRVTYP, ACCDEC |
-| 74, 71, 75 | CUTOFF, RESO, DECAY again (taken in, never sent) |
+| CC | A 303 | The STAB |
+|---|---|---|
+| 7, 10, 91, 93 | Level, pan, reverb send, delay send | The same |
+| 16–19 | CUTOFF, RESO, ENVMOD, DECAY | CUTOFF, RESO, ENVMOD, FDECAY |
+| 20–23 | ACCENT, WAVE, DRIVE, SLIDE | SHAPE, ATTACK, DECAY, VOLUME |
+| 24–27 | TUNE, VOLUME, DRVTYP, ACCDEC | SUSTN, REL, DETUNE, DRIVE |
+| 74, 71, 75 | CUTOFF, RESO, DECAY again | CUTOFF, RESO, FDECAY again |
 
-The rows from 16 on are the 303s'. For now, STAB, SUB and PAD answer only their level, pan and
+CCs 74, 71 and 75 are taken in, never sent. For now, SUB and PAD answer only their level, pan and
 sends (7, 10, 91 and 93).
 
 On MIX MIDI CH:
@@ -835,6 +855,25 @@ PAN goes from L64 through C (the middle) to R63.
 | Drive, Drive type | Off, soft or RAT |
 | Slide | 2–360 ms |
 | Accent decay | 30–3000 ms |
+
+</details>
+
+<details><summary>STAB</summary>
+
+| STAB setting | Range |
+|---|---|
+| Cutoff | 200 Hz to 8 kHz |
+| Reso | 0–127 |
+| EnvMod | 0–127: a filter sweep of up to 5 octaves |
+| FDecay (the filter envelope) | 20 ms to 8 s |
+| Shape | Min (root, minor third, fifth), m7 (with the minor seventh), 5th (root, fifth, octave), Sus4 (root, fourth, fifth), Phryg (root, flat second, fifth) |
+| Attack | 1 ms to 4 s |
+| Decay | 10 ms to 8 s |
+| Sustn | 0–127: how loud the held chord stays |
+| Rel | 5 ms to 8 s |
+| Volume | 0–127; 0 is silent |
+| Detune | 0–20 cents |
+| Drive | 0–127; 0 is off |
 
 </details>
 

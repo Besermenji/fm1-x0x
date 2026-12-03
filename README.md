@@ -1,16 +1,16 @@
 # X0X for the M-VAVE FM-1
 
 > **This is a modified version of [X0X](https://github.com/charlesvestal/fm1-x0x), modified by
-> Besermenji, 2026-11-27.** It's based on X0X 1.3. It plays two 303s and follows another box's
-> Program Changes. The USB name is "X0X VB RIG FM-1", and the firmware number starts with 8
-> instead of 9 (`./build.sh --release 1.4` gives `FM-1_8010400`). X0X's backup script and backup
+> Besermenji, 2026-11-27.** It's based on X0X 1.3. It plays two 303s and a chord STAB, and follows
+> another box's Program Changes. The USB name is "X0X VB RIG FM-1", and the firmware number starts
+> with 8 instead of 9 (`./build.sh --release 1.5` gives `FM-1_8010500`). X0X's backup script and backup
 > page refuse that number. Projects saved by X0X 1.3 or earlier don't load.
 
-X0X turns the M-VAVE FM-1 into two **303s** with an acid line generator, made to play beside a
-drum machine. Each 303 can play its own pattern, you can string patterns into a song, and you can
-record knob moves. Everything runs in stereo, with a shared reverb and tape delay and a punchy
-master compressor. Over USB, the FM-1 is both a MIDI device and an audio input, with no driver
-needed.
+X0X turns the M-VAVE FM-1 into two **303s** with an acid line generator and a chord **STAB**, made
+to play beside a drum machine. Each part can play its own pattern, you can string patterns into a
+song, and you can record knob moves. Everything runs in stereo, with a shared reverb and tape delay
+and a punchy master compressor. Over USB, the FM-1 is both a MIDI device and an audio input, with
+no driver needed.
 
 - **Read the manual**: [docs/MANUAL.md](docs/MANUAL.md)
 - **Build and install it**: [BUILDING.md](BUILDING.md)
@@ -23,9 +23,10 @@ needed.
 | Part | What it is | Based on |
 |---|---|---|
 | 303 A and B | Open303 with Devilfish-style ranges, each with a TB-3PO line generator | [schwung-303](https://github.com/charlesvestal/schwung-303), [schwung-tb3po](https://github.com/charlesvestal/schwung-tb3po) |
+| STAB | A chord voice: a saw per note, the 303's filter, an envelope and drive | X0X's own blocks |
 | Effects and master | Reverb, tempo-synced delay, drive, compressor, filter and limiter | the delay and drive ported from [9W9](https://github.com/athousanddetails/schwung-9W9) (after ER-99); the reverb by luchak |
 
-Each 303 has its own step length (up to 64 steps) and rate, so the two can drift against each
+Each part has its own step length (up to 64 steps) and rate, so they can drift against each
 other and against the 16-step bar. Pattern changes wait for the end of the bar, and patterns can
 be chained.
 

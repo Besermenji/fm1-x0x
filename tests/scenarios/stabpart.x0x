@@ -4,8 +4,9 @@ wait 300
 turn ALGO 2
 expect part 2
 tap EDIT
-# EDIT again: page CHORD, KNOB 1 is SHAPE (0 Min .. 4 Phryg)
-turn K1 3
+# EDIT again: page CHORD, KNOB 1 is SHAPE (0 Min .. 4 Phryg), m7 (1) from the factory
+expect sound4.2.4 1
+turn K1 2
 expect sound4.2.4 3
 expect sound4.2.15 1
 shot sp_chord.png
@@ -29,7 +30,7 @@ tap SAVE
 wait 1500
 reboot
 wait 300
-expect sound4.2.4 0
+expect sound4.2.4 1
 expect sound4.2.0 64
 expect sound4.2.7 110
 expect sound4.2.15 1
