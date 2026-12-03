@@ -47,10 +47,10 @@ An update keeps your project, the patterns, sounds, song and settings, unless th
 changes how they're saved. If only the sounds or patterns can't be loaded, they start from the
 defaults and your settings and PC MAP are kept. If only the settings can't be loaded, they start
 from their defaults and your sounds and patterns are kept. Version 1.5 changes how sounds and
-patterns are saved: after updating from 1.4 or 1.4.1, both start empty, and your settings and PC
-MAP are kept. Projects saved by X0X 1.3 or earlier don't load: you start with an empty project.
-Installing another firmware doesn't keep your project either, because that firmware keeps its own
-things in the same memory.
+patterns are saved: after updating from 1.4 or 1.4.1, the sounds go back to the factory sounds, the
+patterns, song and knob motion start empty, and your settings and PC MAP are kept. Projects saved
+by X0X 1.3 or earlier don't load: you start with an empty project. Installing another firmware
+doesn't keep your project either, because that firmware keeps its own things in the same memory.
 
 To go back to M-VAVE's firmware, install its FM-1 file the same way, or use M-VAVE's own updater,
 M-UPGRADE.
