@@ -9,10 +9,34 @@ set -u
 cd "$(dirname "$0")/.."
 CC="${CC:-cc}"
 FAIL=0
+RAN=0
 OUT=build/host
 mkdir -p "$OUT" build/scenarios
+# what a chosen test reads: host-build's simulator (the scenarios, the mcp test: of the sources as they are now),
+# and backup's image (x0x-backup and backup-page read $OUT/backup.x0b)
+needed() {
+    case "$1" in
+        host-build) return 0 ;;
+        backup)
+            case "x0x-backup" in ${X0X_TESTS}) return 0 ;; esac
+            case "backup-page" in ${X0X_TESTS}) return 0 ;; esac ;;
+    esac
+    return 1
+}
+# a test that is not run here: said so, unless the filter left it out
+skipnote() {
+    if [ -n "${X0X_TESTS:-}" ]; then
+        case "$1" in ${X0X_TESTS}) RAN=$((RAN + 1)) ;; *) return 0 ;; esac
+    fi
+    echo "  skip $1 $2"
+}
 run() {
     name="$1"; shift
+    # X0X_TESTS: a shell glob of test names to run (e.g. 'scenario-stab*'); unset runs them all. What the chosen
+    # tests need runs too (needed): not counted in RAN, which is how many of the chosen ones there were
+    if [ -n "${X0X_TESTS:-}" ]; then
+        case "$name" in ${X0X_TESTS}) RAN=$((RAN + 1)) ;; *) needed "$name" || return 0 ;; esac
+    fi
     if "$@" > "$OUT/$name.log" 2>&1; then
         echo "  ok   $name"
     else
@@ -48,7 +72,9 @@ run undo sh -c "$CC -O2 -Wall -Wextra -Wno-unused-function -o $OUT/undo_test tes
 run lz sh -c "$CC $W -o $OUT/lz_test tests/host/lz_test.c && $OUT/lz_test"
 run motion sh -c "$CC $W -o $OUT/motion_test tests/host/motion_test.c firmware/src/seq/motion.c && $OUT/motion_test"
 # the DSP tables the tests below include (build/gen, as the host build makes them): a fresh checkout has none yet
-[ -f build/gen/x0x_dsp_tables.h ] || { mkdir -p build/gen && python3 tools/gen_dsp_tables.py build/gen/x0x_dsp_tables.h >/dev/null; }
+if [ ! -f build/gen/x0x_dsp_tables.h ] || [ tools/gen_dsp_tables.py -nt build/gen/x0x_dsp_tables.h ]; then
+    mkdir -p build/gen && python3 tools/gen_dsp_tables.py build/gen/x0x_dsp_tables.h >/dev/null   # (or its generator changed)
+fi
 # the 303 bit for bit as its golden renders (tests/host/dsp_hash.golden): a speed-up changes no sample
 run dsp-hash sh -c "$CC $W -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/dsp_hash_test tests/host/dsp_hash_test.c firmware/src/dsp/bass303.c firmware/src/dsp/stab.c -lm && $OUT/dsp_hash_test tests/host/dsp_hash.golden"
 # the STAB: each shape's notes, silence after a release, slides, the same samples in any block sizes
@@ -86,7 +112,7 @@ done
 if [ -f build/x0x.fwsc ]; then
     run ota-entry sh -c "$CC -o $OUT/ota_test tests/ota_test.c && $OUT/ota_test build/x0x.fwsc"
     if [ -z "${AC79_SDK:-}" ]; then
-        echo "  skip update-loader (needs AC79_SDK, as the build)"
+        skipnote update-loader "(needs AC79_SDK, as the build)"
     else
     run update-loader sh -c "head -c 200000 build/x0x.bin > $OUT/old_app.bin && \
         python3 tools/fm1pkg_make.py $OUT/old_app.bin build/loader/ota.bin $OUT/old.fwsc >/dev/null && \
@@ -94,9 +120,11 @@ if [ -f build/x0x.fwsc ]; then
     fi
     run installer python3 tests/install_test.py
 else
-    echo "  skip update-path tests (no build/x0x.fwsc: run ./build.sh)"
+    skipnote ota-entry "(no build/x0x.fwsc: run ./build.sh, the update-path tests need it)"
 fi
 run host-build sh host/build_host.sh
+# the MCP server (tools/x0x_mcp.py): a JSON-RPC round trip, an unknown tool, a scenario, a render compared
+run mcp python3 tests/host/x0x_mcp_test.py
 # the MIDI CC map (engine.c): every CC its pot's own (or an alias), a value out and
 # back in unchanged (after the host build: the engine needs its generated tables)
 ENG_U="$(echo firmware/src/dsp/bass303.c firmware/src/dsp/stab.c \
@@ -114,5 +142,9 @@ for s in tests/scenarios/*.x0x; do
     mkdir -p "build/scenarios/$n"
     run "scenario-$n" build/host/x0x_host "$s" "build/scenarios/$n"
 done
+if [ -n "${X0X_TESTS:-}" ] && [ $RAN -eq 0 ]; then
+    echo "no test matches X0X_TESTS=$X0X_TESTS"
+    FAIL=1
+fi
 [ $FAIL -eq 0 ] && echo "all tests passed" || echo "TESTS FAILED"
 exit $FAIL

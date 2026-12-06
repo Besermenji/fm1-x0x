@@ -69,6 +69,24 @@ simulator (`tests/scenarios/*.x0x`), with its screenshots and audio in `build/sc
 `host/build_host.sh` builds the simulator alone; `build/host/x0x_host SCRIPT OUTDIR` runs one
 script (the command list is at the top of `host/x0x_host.c`).
 
+## MCP server
+
+`tools/x0x_mcp.py` is an MCP server (standard library only, JSON-RPC over stdio) that lets Claude Code run
+builds, tests and simulator runs as tools. `.mcp.json` registers it as `x0x`: Claude Code asks once to approve
+it, then `/mcp` lists it. `build_firmware` runs `./build.sh` with the `PYTHON` from the environment: set
+`X0X_PYTHON` in your shell to a Python with Pillow and raqm (see Prerequisites); unset, it is `python3`.
+
+| tool | what it does |
+|---|---|
+| `build_host` | builds the simulator (`host/build_host.sh`) |
+| `build_firmware` | `./build.sh [--release X]`: the `image / RAM / pool` line, or the error tail |
+| `run_tests` | `tests/run_tests.sh`, optionally only the tests whose names match a glob (`only`, e.g. `scenario-stab*`; the same as `X0X_TESTS` for the script): counts, and the tail of each failing log |
+| `list_scenarios` | `tests/scenarios/*.x0x` with their first comment line |
+| `run_script` | one simulator script (`script` text, a `path`, or a `scenario` name): stdout, `said:` lines, `midi_out.txt`, the last `shot` as an image, each WAV's peak and RMS |
+| `compare_render` | renders a script with `load 0` put first (the overload guard reads this machine's own render time) and compares its first WAV with a reference: bit for bit, or the first differing sample |
+
+The simulator tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. Each run's files go to `build/mcp/<tool>-<time>/`. None of the tools touches an FM-1.
+
 ## Install
 
 X0X's web installer is <https://charlesvestal.github.io/fm1-x0x/install/> (Felucca's, at
