@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""X0X MCP server: builds, tests and simulator runs as tools for Claude Code.
+"""X0X MCP server: builds, tests, simulator runs and song files as tools for Claude Code.
 
 JSON-RPC 2.0 over stdio, one JSON object per line. Standard library only. stdout carries protocol and nothing
-else; logs go to stderr. No tool here reaches an FM-1: they build, test and run the host simulator.
+else; logs go to stderr. No tool here reaches an FM-1: they build, test, run the host simulator and read and write
+files (a song's backup is put on the FM-1 by hand, with tools/x0x_backup.py).
 
   python3 tools/x0x_mcp.py            (registered by .mcp.json)
 """
@@ -20,6 +21,9 @@ import sys
 import time
 import wave
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import x0x_song  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "build" / "mcp"
@@ -182,6 +186,12 @@ def t_list_scenarios(args):
     return [text("\n".join(rows))]
 
 
+def repo_path(v):
+    """A path argument: relative ones are in the repository."""
+    p = Path(v).expanduser()
+    return p if p.is_absolute() else ROOT / p
+
+
 def script_source(args):
     """(script text, label) from exactly one of script, path, scenario."""
     given = [k for k in ("script", "path", "scenario") if args.get(k) is not None]
@@ -198,9 +208,7 @@ def script_source(args):
         if not p.is_file():
             raise ArgError(f"no scenario {v} (see list_scenarios)")
         return p.read_text("utf-8"), v
-    p = Path(v).expanduser()
-    if not p.is_absolute():
-        p = ROOT / p
+    p = repo_path(v)
     if not p.is_file():
         raise ArgError(f"no such script file: {v}")
     return p.read_text("utf-8"), p.stem
@@ -315,9 +323,7 @@ def read_wav(path):
 def t_compare_render(args):
     reject_unknown(args, ["script", "path", "reference_wav"])
     ref = check_str(args, "reference_wav", True)
-    refp = Path(ref).expanduser()
-    if not refp.is_absolute():
-        refp = ROOT / refp
+    refp = repo_path(ref)
     if not refp.is_file():
         raise ArgError(f"no such reference: {ref}")
     src, label = script_source({k: v for k, v in args.items() if k != "reference_wav"})
@@ -350,11 +356,84 @@ def t_compare_render(args):
                        f"channel {c}: this {s(a[4])}, reference {s(b[4])}; lengths {a[3]} / {b[3]} frames")]
 
 
+# --------------------------------------------------------------- song files ---
+def check_type(args, name, kind, required=False):
+    v = args.get(name)
+    if v is None:
+        if required:
+            raise ArgError(f"{name} is required")
+        return None
+    if not isinstance(v, kind) or (kind is int and isinstance(v, bool)):
+        raise ArgError(f"{name} must be {'an integer' if kind is int else 'true or false'}")
+    return v
+
+
+def file_arg(args, name, required=True, there=True):
+    v = check_str(args, name, required)
+    if v is None:
+        return None
+    p = repo_path(v)
+    if there and not p.is_file():
+        raise ArgError(f"no such file: {v}")
+    return p
+
+
+def song_call(fn):
+    """FN() on a simulator built from the sources as they are; what the song tools refuse is the tool's failure."""
+    ensure_host()
+    try:
+        return [text(fn())]
+    except (x0x_song.SongError, OSError, UnicodeDecodeError) as e:
+        raise ToolError(str(e)) from None
+
+
+def t_song_build(args):
+    reject_unknown(args, ["song", "out", "base", "overwrite"])
+    song, out = file_arg(args, "song"), file_arg(args, "out", there=False)
+    base, over = file_arg(args, "base", False), check_type(args, "overwrite", bool)
+    return song_call(lambda: x0x_song.build(x0x_song.parse(song.read_text("utf-8"), song.name), out, base, bool(over)))
+
+
+def t_song_import(args):
+    reject_unknown(args, ["x0b", "out", "base", "overwrite"])
+    x0b, out = file_arg(args, "x0b"), file_arg(args, "out", there=False)
+    base, over = file_arg(args, "base", False), check_type(args, "overwrite", bool)
+    return song_call(lambda: x0x_song.import_file(x0b, out, base, bool(over)))
+
+
+def t_song_show(args):
+    reject_unknown(args, ["path", "pattern", "base"])
+    path, base = file_arg(args, "path"), file_arg(args, "base", False)
+    pattern = check_type(args, "pattern", int)
+    return song_call(lambda: x0x_song.show(path, pattern, base))
+
+
+def t_line_write(args):
+    reject_unknown(args, ["song", "pattern", "part", "chart", "rate", "transpose"])
+    song = file_arg(args, "song", there=False)
+    pattern, tr = check_type(args, "pattern", int, True), check_type(args, "transpose", int)
+    part, chart = check_str(args, "part", True), check_str(args, "chart", True)
+    rate = check_str(args, "rate")
+    return song_call(lambda: x0x_song.line_write(song, pattern, part, chart, rate, tr))
+
+
+def t_sound_set(args):
+    reject_unknown(args, ["song", "part", "name", "value"])
+    song = file_arg(args, "song", there=False)
+    part, name = check_str(args, "part", True), check_str(args, "name", True)
+    value = args.get("value")
+    if not isinstance(value, int) or isinstance(value, bool):       # (a knob's number, or a switch's label)
+        value = check_str(args, "value", True)
+    return song_call(lambda: x0x_song.sound_set(song, part, name, value))
+
+
 def obj(props, required=()):
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
 
 S = {"type": "string"}
+I = {"type": "integer"}
+B = {"type": "boolean"}
 TOOLS = {
     "build_host": (t_build_host, "Build the host simulator (build/host/x0x_host).", obj({})),
     "build_firmware": (t_build_firmware,
@@ -373,6 +452,29 @@ TOOLS = {
                        "Render a script (with 'load 0' put first) and compare its first WAV with reference_wav: "
                        "identical bit for bit, or the first differing sample.",
                        obj({"script": S, "path": S, "reference_wav": S}, ["reference_wav"])),
+    "song_build": (t_song_build,
+                   "Build a backup (.x0b the FM-1 restores) from a song file (.x0s, docs/SONGS.md), applied on base (a "
+                   "backup; default: the factory project, whose settings, FX and motion a restore then puts on the FM-1: "
+                   "give base=its backup to keep them). An existing out is refused without overwrite.",
+                   obj({"song": S, "out": S, "base": S, "overwrite": B}, ["song", "out"])),
+    "song_import": (t_song_import,
+                    "Write a backup (.x0b) as a song file (.x0s): what differs from base (default: the factory "
+                    "project). An existing out is refused without overwrite.",
+                    obj({"x0b": S, "out": S, "base": S, "overwrite": B}, ["x0b", "out"])),
+    "song_show": (t_song_show,
+                  "Show a song file or a backup. With pattern (1-32): its five parts as a step grid, as they will "
+                  "play. Without: what differs from base, as song text and grids.",
+                  obj({"path": S, "pattern": I, "base": S}, ["path"])),
+    "line_write": (t_line_write,
+                   "Set a part's line in a pattern of a song file (made if it is not there), keeping its comments. "
+                   "chart is a step chart (docs/SONGS.md), part 303A 303B STAB SUB or PAD. A refusal changes nothing.",
+                   obj({"song": S, "pattern": I, "part": S, "chart": S, "rate": S, "transpose": I},
+                       ["song", "pattern", "part", "chart"])),
+    "sound_set": (t_sound_set,
+                  "Set a sound param (its screen name, e.g. Cutoff; a number or a switch's label) in a song file. A "
+                  "refusal changes nothing.",
+                  obj({"song": S, "part": S, "name": S, "value": {"type": ["string", "integer"]}},
+                      ["song", "part", "name", "value"])),
 }
 
 

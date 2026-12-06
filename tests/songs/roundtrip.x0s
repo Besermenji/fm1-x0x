@@ -1,0 +1,25 @@
+# A made-up song for the build / import round trip: a 303 line and a STAB line, nothing equal to the factory project
+# (an import names only what differs from it).
+tempo 132.5
+sound 303A Cutoff 77
+sound 303A Wave Sqr
+sound STAB Shape Sus4
+sound STAB Rel 61
+sound SUB LEVEL 80
+
+pattern 1
+  line 303A  D2^ . D3~ D2 | - . A1 C2^~ | D2 . . F2 | -~ G2 . .
+  line STAB  . . D3 - | . . . . | . . F3^ . | . . . .
+  rate STAB 1/32
+  transpose STAB 3
+
+pattern 7
+  line 303A  A1 - -E2^ . | C2 .
+  rate 303A 1/16T
+
+song
+  row 1 1 1 1 1 1  x4
+  row 7 1 1 1 1 7  mute STAB
+
+pc 3 1
+pc 4 7

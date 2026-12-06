@@ -73,9 +73,10 @@ read back a song's fields, are in [docs/SONGS.md](docs/SONGS.md).
 ## MCP server
 
 `tools/x0x_mcp.py` is an MCP server (standard library only, JSON-RPC over stdio) that lets Claude Code run
-builds, tests and simulator runs as tools. `.mcp.json` registers it as `x0x`: Claude Code asks once to approve
-it, then `/mcp` lists it. `build_firmware` runs `./build.sh` with the `PYTHON` from the environment: set
-`X0X_PYTHON` in your shell to a Python with Pillow and raqm (see Prerequisites); unset, it is `python3`.
+builds, tests and simulator runs, and work on [song files](docs/SONGS.md), as tools. `.mcp.json` registers it as
+`x0x`: Claude Code asks once to approve it, then `/mcp` lists it. `build_firmware` runs `./build.sh` with the
+`PYTHON` from the environment: set `X0X_PYTHON` in your shell to a Python with Pillow and raqm (see
+Prerequisites); unset, it is `python3`.
 
 | tool | what it does |
 |---|---|
@@ -85,8 +86,13 @@ it, then `/mcp` lists it. `build_firmware` runs `./build.sh` with the `PYTHON` f
 | `list_scenarios` | `tests/scenarios/*.x0x` with their first comment line |
 | `run_script` | one simulator script (`script` text, a `path`, or a `scenario` name): stdout, `said:` lines, `midi_out.txt`, the last `shot` as an image, each WAV's peak and RMS |
 | `compare_render` | renders a script with `load 0` put first (the overload guard reads this machine's own render time) and compares its first WAV with a reference: bit for bit, or the first differing sample |
+| `song_build` | a song file built into a backup (`.x0b`) on a base project (`base`; the factory's without one) |
+| `song_import` | a backup written as a song file: what differs from the base |
+| `song_show` | a song or a backup: one `pattern` as a step grid, or the whole as song text and grids |
+| `line_write` | a part's step chart (and rate, transpose) set in a pattern of a song file; a refused edit changes nothing |
+| `sound_set` | a sound param set in a song file; a refused edit changes nothing |
 
-The simulator tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. Each run's files go to `build/mcp/<tool>-<time>/`. None of the tools touches an FM-1.
+The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. None of the tools touches an FM-1.
 
 ## Install
 

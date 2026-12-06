@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """tools/x0x_mcp.py over its stdio: the handshake, a tool list, an unknown tool, bad arguments, a scenario run
-(its screenshot comes back as a PNG) and a render compared with itself and with a copy changed by one sample."""
+(its screenshot comes back as a PNG), a render compared with itself and with a copy changed by one sample, and the
+song tools on a copy of a made-up song."""
 import base64
 import json
 import os
@@ -14,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+import x0x_backup                                # noqa: E402
 import x0x_mcp                                   # noqa: E402  (the pieces that can be checked without a process)
 fails = []
 
@@ -56,8 +58,9 @@ try:
 
     r = send("tools/list")
     tools = {t["name"]: t for t in r["result"]["tools"]}
-    want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render"}
-    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the six tools")
+    want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render",
+            "song_build", "song_import", "song_show", "line_write", "sound_set"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the eleven tools")
 
     r = send("nonsense")
     check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
@@ -179,6 +182,37 @@ try:
 
     r = call("compare_render", {"script": "wait 10\n", "reference_wav": str(ref)})
     check(r.get("error", {}).get("code") == -32602, "compare_render of a script with no wav line is -32602")
+
+    # the song tools, on a copy of a made-up song
+    with tempfile.TemporaryDirectory() as td:
+        song, x0b, back = Path(td) / "s.x0s", Path(td) / "s.x0b", Path(td) / "back.x0s"
+        shutil.copy(ROOT / "tests" / "songs" / "roundtrip.x0s", song)
+        said = lambda r: r["result"]["content"][0]["text"]
+        r = call("song_build", {"song": str(song), "out": str(x0b)})
+        check(not r["result"]["isError"] and "patterns 1 7" in said(r), "song_build says what it built")
+        objs = x0x_backup.parse(x0b.read_bytes())[1] if x0b.exists() else []
+        check(len(objs) == 6 and x0x_backup.unusable(objs) is None, "its .x0b is a backup x0x_backup accepts")
+        r = call("song_build", {"song": str(song), "out": str(x0b)})
+        check(r["result"]["isError"] and "exists already" in said(r), "not over it without overwrite")
+        r = call("song_import", {"x0b": str(x0b), "out": str(back)})
+        check(not r["result"]["isError"] and "line STAB" in back.read_text("utf-8"), "song_import writes the song")
+        r = call("song_show", {"path": str(x0b), "pattern": 1})
+        check(not r["result"]["isError"] and "STAB  ." in said(r), "song_show shows a pattern")
+        was = song.read_bytes()
+        r = call("line_write", {"song": str(song), "pattern": 1, "part": "303A", "chart": "C2 H2"})
+        check(r["result"]["isError"] and "bad step 'H2'" in said(r) and song.read_bytes() == was,
+              "a bad line_write is an error and the file is as it was")
+        r = call("sound_set", {"song": str(song), "part": "303A", "name": "Cutoff", "value": 200})
+        check(r["result"]["isError"] and song.read_bytes() == was, "so is a sound_set past the param's maximum")
+        r = call("line_write", {"song": str(song), "pattern": 2, "part": "303B", "chart": "A1 . A2"})
+        check(not r["result"]["isError"] and "line 303B  A1 . A2" in song.read_text("utf-8"), "line_write writes")
+        r = call("sound_set", {"song": str(song), "part": "303A", "name": "Cutoff", "value": 12})
+        check(not r["result"]["isError"] and "sound 303A Cutoff 12" in song.read_text("utf-8"), "sound_set writes")
+        for name, args in (("line_write", {"song": str(song), "pattern": "1", "part": "303A", "chart": "C2"}),
+                           ("sound_set", {"song": str(song), "part": "303A", "name": "Cutoff"}),
+                           ("song_show", {"path": str(Path(td) / "none.x0s")}),
+                           ("song_build", {"song": str(song), "out": str(x0b), "overwrite": "yes"})):
+            check(call(name, args).get("error", {}).get("code") == -32602, f"bad arguments to {name} are -32602")
 
     # .mcp.json starts the server from any directory of the repo
     cfg = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["x0x"]

@@ -6,11 +6,17 @@ A song file names lines, sounds, rows and PC map entries; it is applied on top o
 what it names. This module parses it (refusing what the simulator would, with the song's line), compiles it to the
 simulator's script, and runs that. The simulator (host/x0x_host.c, host/chart.c) is the authority on step charts
 and param names; the chart rules here are the same, so a bad chart is refused before the simulator runs.
-Standard library only.
+It also builds a backup (.x0b, tools/x0x_backup.py) from a song, reads a backup back into one, and edits a song
+file's lines and sounds. Standard library only.
 
   python3 tools/x0x_song.py script SONG      the simulator script a song compiles to
   python3 tools/x0x_song.py check SONG       parse it and apply it in the simulator (needs build/host/x0x_host)
+  python3 tools/x0x_song.py build SONG OUT.x0b [--base X0B] [--overwrite]     the backup the FM-1 restores
+  python3 tools/x0x_song.py import X0B OUT.x0s [--base X0B] [--overwrite]     a backup as a song
+  python3 tools/x0x_song.py show FILE [--pattern N] [--base X0B]              a song's or a backup's contents
 """
+import argparse
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "build" / "host" / "x0x_host"
+sys.path.insert(0, str(ROOT / "tools"))
+import x0x_backup  # noqa: E402
 
 PARTS = ("303A", "303B", "STAB", "SUB", "PAD")
 RATES = ("1/16", "1/16T", "1/32", "1/8T")
@@ -29,6 +37,7 @@ NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 LETTER_SEMI = {"A": 9, "B": 11, "C": 0, "D": 2, "E": 4, "F": 5, "G": 7}
 NOTE_RE = re.compile(r"([A-G])(#?)(-?\d{1,3})")
 TOKEN = re.compile(r"^(?:\.|(?P<tie>-)?(?P<note>[A-G]#?-?\d{1,3})?(?P<acc>\^)?(?P<slide>~)?)$")
+COMMENT = re.compile(r"(^|\s)#.*$")     # '#' starts a comment as a word (D#2 is a note)
 
 
 class SongError(Exception):
@@ -128,6 +137,11 @@ class Song:
     script: list = field(default_factory=list)      # (simulator command, song line)
 
 
+def _row_words(r):
+    return " ".join(map(str, r.pats)) + (f" x{r.rep}" if r.rep > 1 else "") \
+        + (" mute " + " ".join(r.mute) if r.mute else "")
+
+
 def parse(text, name="song"):
     """A Song from the text of a song file; SongError names the line of what it refuses."""
     sg = Song(name=name)
@@ -151,7 +165,7 @@ def parse(text, name="song"):
         sg.script.append((cmd, at))
 
     for at, raw in enumerate(text.splitlines(), 1):
-        ln = re.sub(r"(^|\s)#.*$", "", raw).strip()     # '#' starts a comment as a word (D#2 is a note)
+        ln = COMMENT.sub("", raw).strip()
         if not ln:
             continue
         w = ln.split()
@@ -228,8 +242,7 @@ def parse(text, name="song"):
                     bad(at, f"row: '{w[i]}': expected xR or mute PART...")
                 i += 1
             sg.rows.append(Row(pats, rep, tuple(mute), at))
-            emit(f"songrow {len(sg.rows)} {' '.join(map(str, pats))}" + (f" x{rep}" if rep > 1 else "")
-                 + (" mute " + " ".join(mute) if mute else ""), at)
+            emit(f"songrow {len(sg.rows)} {_row_words(sg.rows[-1])}", at)
         elif k == "pc":
             if len(w) != 3:
                 bad(at, "pc N PAT")
@@ -242,26 +255,27 @@ def parse(text, name="song"):
     return sg
 
 
-def to_script(sg, extra=()):
-    """(the simulator script text, the song line of each of its lines: None for the lead-in and EXTRA's)."""
-    lines = [("wait 300", None)] + list(sg.script) + [(c, None) for c in extra]
+def to_script(sg, extra=(), pre=()):
+    """(the simulator script text, the song line of each of its lines: None for the lead-in, PRE's and EXTRA's)."""
+    lines = [("wait 300", None)] + [(c, None) for c in pre] + list(sg.script) + [(c, None) for c in extra]
     return "".join(c + "\n" for c, _ in lines), [a for _, a in lines]
 
 
-def run(sg, extra=(), outdir=None):
-    """Apply the song in the simulator, then EXTRA's commands (dumps, expects). Returns its stdout; a refusal of the
+def run(sg, extra=(), outdir=None, pre=()):
+    """Apply the song in the simulator (after PRE's commands), then EXTRA's (dumps, expects). Returns its stdout; a
+    refusal of the
     simulator is a SongError naming the song's line. Its files (the script, midi_out.txt) go to OUTDIR if given, else
     to a directory that is removed after."""
     if not HOST.exists():
         raise SongError("the simulator is not built: sh host/build_host.sh")
-    script, lines = to_script(sg, extra)
+    script, lines = to_script(sg, extra, pre)
     with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
         od = Path(outdir) if outdir else Path(tmp)
         try:
             od.mkdir(parents=True, exist_ok=True)
             (od / "song.x0x").write_text(script, "utf-8")
             p = subprocess.run([str(HOST), str(od / "song.x0x"), str(od)], capture_output=True, text=True,
-                               timeout=300)
+                               stdin=subprocess.DEVNULL, timeout=300)      # (the MCP server's stdin is its protocol)
         except subprocess.TimeoutExpired:
             raise SongError(f"{sg.name}: the simulator did not finish in 300 s") from None
         except OSError as e:
@@ -275,17 +289,439 @@ def run(sg, extra=(), outdir=None):
     return p.stdout
 
 
-def main(argv):
-    if len(argv) != 3 or argv[1] not in ("script", "check"):
-        print(__doc__)
-        return 2
+# ------------------------------------------------------------------- backups ---
+def data_format():
+    """The data format this tree's firmware, and so its simulator, saves in."""
+    m = re.search(r"^#define\s+DATA_FORMAT\s+(\d+)", (ROOT / "firmware" / "src" / "app" / "x0x.h").read_text("utf-8"),
+                  re.M)
+    if not m:
+        raise SongError("no DATA_FORMAT in firmware/src/app/x0x.h")
+    return int(m[1])
+
+
+def read_backup(path):
+    """The bytes of a backup this build loads whole. Checked here: a restore of another format's gives an empty project
+    and says nothing."""
     try:
-        sg = parse(Path(argv[2]).read_text("utf-8"), argv[2])
-        if argv[1] == "script":
-            sys.stdout.write(to_script(sg)[0])
+        image = Path(path).read_bytes()
+        objs = x0x_backup.parse(image)[1]
+    except (OSError, x0x_backup.BackupError) as e:
+        raise SongError(f"{path}: {e}") from None
+    why, got, want = x0x_backup.unusable(objs), x0x_backup.data_formats(objs), data_format()
+    if not why and got != [want]:
+        why = f"it is in data format {got[0]}, this build's is {want}" if got else \
+            "no sounds or patterns in it (press SAVE on the FM-1, then back up again)"
+    if why:
+        raise SongError(f"{path}: {why}")
+    return image
+
+
+def _restore(tmp, image):
+    """The lead-in that loads IMAGE (None: the factory project, an empty flash). The simulator's restore and backup take
+    one word, so a path with a space would be cut: they only ever see names in TMP."""
+    if image is None:
+        return []
+    (Path(tmp) / "base.x0b").write_bytes(image)
+    return ["restore base.x0b", "expect restore_rc 0"]
+
+
+def unsaved_note(path):
+    """A line to say when a backup was taken while the FM-1 had changes it had not saved (playing), else ''."""
+    if path and x0x_backup.parse(read_backup(path))[0] & 1:
+        return f"note: {Path(path).name} was backed up with changes the FM-1 had not saved: they are not in it"
+    return ""
+
+
+def _write(path, data, new=False):
+    """Whole or not at all: a file beside it, renamed over it. NEW: refused if it is there by now."""
+    path = Path(path).resolve()                     # (a link stays a link)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        if path.exists():
+            if new:                                 # (it appeared while the simulator ran)
+                raise SongError(f"{path}: exists already (overwrite to replace it)")
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _check_out(out, suffix, overwrite):
+    """Refused before anything runs: so a device's backup is never replaced by accident."""
+    if out.suffix.lower() != suffix:
+        raise SongError(f"{out}: the name must end in {suffix}")
+    if not out.parent.is_dir():
+        raise SongError(f"{out}: no such directory: {out.parent}")
+    if out.exists() and not overwrite:
+        raise SongError(f"{out}: exists already (overwrite to replace it)")
+
+
+def names(sg):
+    """What a song names, in a few words."""
+    got = [f"tempo {sg.tempo:g}"] if sg.tempo is not None else []
+    got += [f"{len(sg.sounds)} sound params"] if sg.sounds else []
+    got += ["patterns " + " ".join(map(str, sorted(sg.patterns)))] if sg.patterns else []
+    got += [f"{len(sg.rows)} song rows"] if sg.rows is not None else []
+    got += [f"{len(sg.pcs)} PC entries"] if sg.pcs else []
+    return ", ".join(got) or "nothing"
+
+
+def build(sg, out, base=None, overwrite=False):
+    """Write OUT (.x0b): the song applied on BASE (a backup; none: the factory project). Returns what it did."""
+    out = Path(out)
+    _check_out(out, ".x0b", overwrite)
+    image = read_backup(base) if base else None
+    with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
+        # a backup sends what the flash holds, and the factory project is on no flash until it is saved
+        run(sg, ["tap SAVE", "backup out.x0b"], tmp, _restore(tmp, image))
+        built = (Path(tmp) / "out.x0b").read_bytes()
+    try:
+        flags, objs = x0x_backup.parse(built)
+    except x0x_backup.BackupError as e:
+        raise SongError(f"{sg.name}: the simulator wrote no usable backup ({e}): nothing written") from None
+    if flags & 1:                                   # not saved: the file holds the patterns as they were, or none
+        raise SongError(f"{sg.name}: the project does not fit in the FM-1's memory (MEMORY FULL): nothing written")
+    if x0x_backup.unusable(objs) or x0x_backup.data_formats(objs) != [data_format()] or not all(d for _, d in objs):
+        raise SongError(f"{sg.name}: the simulator wrote an incomplete backup: nothing written")  # (a restore wipes)
+    _write(out, built, not overwrite)
+    did = f"{out}: {len(built)} bytes, {sg.name} on {base or 'the factory project'}; it names {names(sg)}"
+    if not base:
+        did += ("\nnote: restoring it replaces everything on the FM-1 with the factory project's, the GLO / MIDI settings, "
+                "FX and knob motion included. To keep them, build on a backup of the FM-1 (base)")
+    return "\n".join(x for x in (did, unsaved_note(base)) if x)
+
+
+# ------------------------------------------------------------ a project, read back ---
+@dataclass
+class Project:
+    """A project in what a song can name, nothing more."""
+    lines: dict                                     # pattern -> {part: (chart, rate, transpose)}
+    sounds: dict                                    # part -> {name: value}, as dumpsound prints them
+    tempo: float
+    rows: list                                      # Row
+    pcs: dict                                       # PC -> pattern, the ones set
+
+
+def dump(x0b=None, sg=None):
+    """The Project of a backup (none: the factory's), with SG applied on it if given."""
+    image = read_backup(x0b) if x0b else None
+    ask = []
+    for n in range(1, NPAT + 1):
+        ask += [f"pattern {n}"] + [f"dumpline {p}" for p in PARTS]
+    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong"]
+    with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
+        out = run(sg or Song(name=str(x0b or "the factory project")), ask, tmp, _restore(tmp, image))
+    got = {k: [] for k in ("rate", "transpose", "steps", "sound", "tempo", "songlen", "songrow", "pcmap")}
+    for ln in out.splitlines():
+        k = ln.split(" ", 1)[0]
+        if k in got:
+            got[k].append(ln)
+    if any(len(got[k]) != NPAT * len(PARTS) for k in ("rate", "transpose", "steps")) or len(got["tempo"]) != 1:
+        raise SongError("the simulator's dump is not what this tool expects (rebuild it: sh host/build_host.sh)")
+    each = zip(got["steps"], got["rate"], got["transpose"])     # in the order asked: no markers needed
+    lines = {n: {} for n in range(1, NPAT + 1)}
+    for n in lines:
+        for p in PARTS:
+            steps, rate, tr = next(each)
+            lines[n][p] = (steps.split('"')[1], rate.split()[2], int(tr.split()[2]))
+    sounds = {p: {} for p in PARTS}
+    for ln in got["sound"]:
+        _, p, name, value = ln.split()
+        sounds[p][name] = value
+    # rows and PCs: the song file's own statements by other names
+    song = parse("\n".join(["song"] + ["row " + ln.split(None, 2)[2] for ln in got["songrow"]]
+                           + ["pc" + ln[len("pcmap"):] for ln in got["pcmap"]]), "dumpsong")
+    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs)
+
+
+def diff(proj, base):
+    """The Song that makes BASE into PROJ."""
+    sg = Song(tempo=proj.tempo if proj.tempo != base.tempo else None)
+    sg.sounds = [(p, k, v, 0) for p in PARTS for k, v in proj.sounds[p].items() if base.sounds[p].get(k) != v]
+    for n in range(1, NPAT + 1):
+        for p in PARTS:
+            (chart, rate, tr), (b_chart, b_rate, b_tr) = proj.lines[n][p], base.lines[n][p]
+            if (chart, rate, tr) == (b_chart, b_rate, b_tr):
+                continue
+            ent = Line(rate=rate if rate != b_rate else "", transpose=tr if tr != b_tr else None)
+            if chart != b_chart:
+                try:                                # (the panel's keyboard and TB-3PO reach past C0..C8)
+                    ent.chart = chart_canon(chart)
+                except ValueError as e:
+                    raise SongError(f"pattern {n} {p}: a song cannot carry this line: {e}") from None
+            sg.patterns.setdefault(n, {})[p] = ent
+    if [(r.pats, r.rep, r.mute) for r in proj.rows] != [(r.pats, r.rep, r.mute) for r in base.rows]:
+        sg.rows = list(proj.rows)
+    sg.pcs = {n: proj.pcs.get(n, 0) for n in range(NPC) if proj.pcs.get(n, 0) != base.pcs.get(n, 0)}
+    return sg
+
+
+def song_text(sg):
+    """The song as text in one canonical form: tempo, sounds by part and name, patterns and their parts in order, the
+    song's rows, the PCs."""
+    out = [f"tempo {sg.tempo:g}"] if sg.tempo is not None else []
+    sounds = {(PARTS.index(p), k.lower()): f"sound {p} {k} {v}" for p, k, v, _ in sg.sounds}  # (the last wins)
+    out += [sounds[k] for k in sorted(sounds)]
+    for n in sorted(sg.patterns):
+        out += ["", f"pattern {n}"]
+        for p in (p for p in PARTS if p in sg.patterns[n]):
+            ent = sg.patterns[n][p]
+            out += [f"  line {p}  {ent.chart}"] if ent.chart else []
+            out += [f"  rate {p} {ent.rate}"] if ent.rate else []
+            out += [f"  transpose {p} {ent.transpose}"] if ent.transpose is not None else []
+    if sg.rows is not None:
+        out += ["", "song"] + [f"  row {_row_words(r)}" for r in sg.rows]
+    if sg.pcs:
+        out += [""] + [f"pc {n} {sg.pcs[n] or '-'}" for n in sorted(sg.pcs)]
+    return "\n".join(out).strip("\n") + "\n"
+
+
+def _import_text(sg, source, base):
+    one = lambda p: " ".join(Path(p).name.split())          # (a name stays inside its comment)
+    return (f"# from {one(source)}: what differs from {one(base) if base else 'the factory project'}\n"
+            f"# build it on {one(source)} (or a newer backup of that FM-1): on the factory project, a restore gives up\n"
+            "# what a song does not carry\n"
+            "# a song does not carry: swing, direction, TB-3PO settings, FX, master, MIDI settings, knob motion\n\n"
+            + song_text(sg))
+
+
+def import_(x0b, base=None):
+    """The song text of a backup: what differs from BASE (none: the factory project)."""
+    notes = [unsaved_note(f) for f in (x0b, base)]  # (and both refused here, before the simulator runs)
+    return "".join(f"# {n}\n" for n in notes if n) + _import_text(diff(dump(x0b), dump(base)), x0b, base)
+
+
+def import_file(x0b, out, base=None, overwrite=False):
+    """Write OUT (.x0s): import_ of the backup. Returns what it did."""
+    out = Path(out)
+    _check_out(out, ".x0s", overwrite)
+    text = import_(x0b, base)
+    _write(out, text.encode("utf-8"), not overwrite)
+    did = f"{out}: from {x0b} on {base or 'the factory project'}; it names {names(parse(text, out.name))}"
+    return "\n".join([did] + [n for n in (unsaved_note(x0b), unsaved_note(base)) if n])
+
+
+def grid(lines, parts=PARTS):
+    """A pattern's lines as one step grid: a column a step, padded to its widest token, '|' every 4."""
+    toks = {p: lines[p][0].replace("|", " ").split() for p in parts}
+    width = [max(len(t[i]) for t in toks.values() if i < len(t)) for i in range(max(map(len, toks.values())))]
+    out = []
+    for p in parts:
+        cells = "".join((" | " if i and i % 4 == 0 else " " if i else "") + t.ljust(width[i])
+                        for i, t in enumerate(toks[p]))
+        _, rate, tr = lines[p]
+        note = ([f"rate {rate}"] if rate != "1/16" else []) + ([f"transpose {tr:+d}"] if tr else [])
+        out.append(f"  {p:4}  {cells.rstrip()}" + (f"   ({', '.join(note)})" if note else ""))
+    return "\n".join(out)
+
+
+def show(path, pattern=None, base=None):
+    """A song (applied on BASE) or a backup as text: one pattern's five lines as it will play, or the whole as a song
+    (what differs from BASE) with the lines it names as grids."""
+    path = Path(path)
+    if pattern is not None and not 1 <= pattern <= NPAT:
+        raise SongError(f"pattern N: '{pattern}' is not 1..{NPAT}")
+    if path.suffix.lower() == ".x0b":
+        proj = dump(path)
+    else:
+        try:
+            text = path.read_text("utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise SongError(f"{path}: {e}") from None
+        proj = dump(base, parse(text, path.name))
+    if pattern is not None:
+        return f"pattern {pattern}\n{grid(proj.lines[pattern])}\n"
+    sg = diff(proj, dump(base))
+    out = _import_text(sg, path, base)
+    for n in sorted(sg.patterns):
+        out += f"\npattern {n}\n{grid(proj.lines[n], [p for p in PARTS if p in sg.patterns[n]])}\n"
+    return out
+
+
+# ------------------------------------------------------------- editing a song file ---
+def _load(path):
+    """([text, ending] of each line, the file's newline); a file that is not there is an empty song."""
+    if path.suffix.lower() != ".x0s":               # (an edit never lands in some other kind of file)
+        raise SongError(f"{path}: the name must end in .x0s")
+    try:
+        text = path.read_bytes().decode("utf-8") if path.exists() else ""    # (bytes: its newlines are kept)
+    except (OSError, UnicodeDecodeError) as e:
+        raise SongError(f"{path}: {e}") from None
+    if not path.parent.is_dir():
+        raise SongError(f"{path}: no such directory: {path.parent}")
+    rows = [[b, f[len(b):]] for b, f in zip(text.splitlines(), text.splitlines(keepends=True))]
+    return rows, next((e for _, e in rows if e), "\n")
+
+
+def _statements(rows):
+    """(line index, keyword, words, the pattern block it is in) of each statement, as parse reads them."""
+    out, pat = [], None
+    for i, (body, _) in enumerate(rows):
+        w = COMMENT.sub("", body).split()
+        if not w:
+            continue
+        k = w[0].lower()
+        if k == "pattern":
+            pat = int(w[1]) if len(w) > 1 and w[1].lstrip("+").isdecimal() else None
+        elif k == "song":
+            pat = None
+        out.append((i, k, w, pat))
+    return out
+
+
+def _replace(rows, i, keep, value):
+    """Line I's statement with VALUE after its first KEEP words: its indent, spacing and comment stay."""
+    body = rows[i][0]
+    m = COMMENT.search(body)
+    code, comment = (body[:m.start()], body[m.start():]) if m else (body, "")
+    head = re.match(r"\s*\S+" + r"(?:\s+\S+)" * (keep - 1), code)[0]
+    gap = re.match(r"\s*", code[len(head):])[0] or " "
+    rows[i][0] = head + gap + value + code[len(code.rstrip()):] + comment
+
+
+def _insert(rows, at, texts, nl):
+    if at and not rows[at - 1][1]:                  # (the last line had no newline)
+        rows[at - 1][1] = nl
+    rows[at:at] = [[t, nl] for t in texts]
+
+
+def _indent(rows, i):
+    return re.match(r"\s*", rows[i][0])[0]
+
+
+def _new_block(rows, n, texts, nl):
+    """'pattern N' and its statements: before the first higher pattern, else before the song or the PCs, else last."""
+    st = _statements(rows)
+    at = next((i for i, k, w, pat in st if k == "pattern" and pat is not None and pat > n), None)
+    if at is None:
+        def ends_blocks(i):         # no line or row of an open block after line I: it would move to the new one
+            words = ("pattern", "song", "line", "rate", "transpose", "row")
+            return next((k for j, k, _, _ in st if j > i and k in words), "song") in ("pattern", "song")
+        at = next((i for i, k, _, _ in st if k == "song" or (k == "pc" and ends_blocks(i))), None)
+    if at is None:
+        at = len(rows)
+    else:
+        above = at                                  # the comments heading that statement stay with it
+        while above and rows[above - 1][0].lstrip().startswith("#"):
+            above -= 1
+        at = above or at                            # (comments from the top of the file are the file's)
+    block = [f"pattern {n}"] + ["  " + t for t in texts]
+    if at and rows[at - 1][0].strip():
+        block.insert(0, "")
+    if at < len(rows) and rows[at][0].strip():
+        block.append("")
+    _insert(rows, at, block, nl)
+
+
+def _commit(path, rows):
+    """Write the edited song only if it applies: the simulator is the authority on param names and values."""
+    text = "".join(b + e for b, e in rows)
+    run(parse(text, path.name))
+    _write(path, text.encode("utf-8"))
+
+
+def _part_name(part):
+    if part.upper() not in PARTS:
+        raise SongError(f"no part '{part}' ({' '.join(PARTS)})")
+    return part.upper()
+
+
+def line_write(path, pattern, part, chart, rate=None, transpose=None):
+    """Set a part's line (and rate, transpose) in a pattern of a song file, keeping its comments and layout. Returns
+    what it did; a refusal (SongError) leaves the file as it was."""
+    path, p = Path(path), _part_name(part)
+    if not 1 <= pattern <= NPAT:
+        raise SongError(f"pattern N: '{pattern}' is not 1..{NPAT}")
+    try:
+        chart = chart_canon(chart)
+    except ValueError as e:
+        raise SongError(f"line {p}: {e}") from None
+    if rate is not None and rate not in RATES:      # (checked here: they go into the file's text)
+        raise SongError(f"rate PART {'|'.join(RATES)}")
+    if transpose is not None and not -24 <= transpose <= 24:
+        raise SongError(f"transpose: '{transpose}' is not -24..24")
+    rows, nl = _load(path)
+    did, new = [], []
+    for kw, value, gap in (("line", chart, "  "), ("rate", rate, " "), ("transpose", transpose, " ")):
+        if value is None:
+            continue
+        st = _statements(rows)
+        same = [i for i, k, w, pat in st if pat == pattern and k == kw and len(w) > 1 and w[1].upper() == p]
+        block = [(i, k) for i, k, _, pat in st if pat == pattern and k in ("pattern", "line", "rate", "transpose")]
+        text = f"{kw} {p}{gap}{value}"
+        if same:
+            _replace(rows, same[-1], 2, str(value))             # (the last one is what applies)
+            did.append(f"{kw} replaced")
+        elif block:
+            i, k = block[-1]
+            _insert(rows, i + 1, [_indent(rows, i) + ("  " if k == "pattern" else "") + text], nl)
+            did.append(f"{kw} added")
         else:
-            run(sg)
-            print(f"{argv[2]}: ok ({len(sg.script)} commands applied)")
+            new.append(text)
+            did.append(f"{kw} added")
+    if new:                                         # no block yet: the line makes it, rate and transpose with it
+        _new_block(rows, pattern, new, nl)
+    _commit(path, rows)
+    return f"{path}: pattern {pattern} {p}: {', '.join(did)}\n  {chart}"
+
+
+def sound_set(path, part, name, value):
+    """Set a sound param in a song file. Returns what it did; a refusal (SongError) leaves the file as it was."""
+    path, p, value = Path(path), _part_name(part), str(value)
+    for what, word in (("name", name), ("value", value)):
+        if not re.fullmatch(r"(?!#)\S+", word):
+            raise SongError(f"sound PART NAME VALUE: the {what} is one word, not '{word}'")
+    rows, nl = _load(path)
+    st = _statements(rows)
+    same = [i for i, k, w, _ in st if k == "sound" and len(w) > 2 and w[1].upper() == p
+            and w[2].lower() == name.lower()]
+    if same:
+        _replace(rows, same[-1], 3, value)
+    else:
+        after = [i for i, k, _, _ in st if k == "sound"] or [i for i, k, _, _ in st if k == "tempo"]
+        if after:
+            _insert(rows, after[-1] + 1, [_indent(rows, after[-1]) + f"sound {p} {name} {value}"], nl)
+        else:
+            at = 0
+            while at < len(rows) and rows[at][0].lstrip().startswith("#"):
+                at += 1
+            _insert(rows, at, [f"sound {p} {name} {value}"], nl)
+    _commit(path, rows)
+    return f"{path}: sound {p} {name} {value} ({'replaced' if same else 'added'})"
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="x0x_song.py", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for cmd, args in (("script", ["song"]), ("check", ["song"]), ("build", ["song", "out"]),
+                      ("import", ["x0b", "out"]), ("show", ["file"])):
+        sp = sub.add_parser(cmd)
+        for a in args:
+            sp.add_argument(a)
+        if cmd in ("build", "import", "show"):
+            sp.add_argument("--base", metavar="X0B", help="the backup it is applied on (default: the factory project)")
+        if cmd in ("build", "import"):
+            sp.add_argument("--overwrite", action="store_true", help="replace OUT if it is there")
+        if cmd == "show":
+            sp.add_argument("--pattern", type=int, metavar="N")
+    a = ap.parse_args(argv[1:])
+    try:
+        if a.cmd == "import":
+            print(import_file(a.x0b, a.out, a.base, a.overwrite))
+        elif a.cmd == "show":
+            sys.stdout.write(show(a.file, a.pattern, a.base))
+        else:
+            sg = parse(Path(a.song).read_text("utf-8"), a.song)
+            if a.cmd == "script":
+                sys.stdout.write(to_script(sg)[0])
+            elif a.cmd == "build":
+                print(build(sg, a.out, a.base, a.overwrite))
+            else:
+                run(sg)
+                print(f"{a.song}: ok ({len(sg.script)} commands applied)")
     except (SongError, OSError, UnicodeDecodeError) as e:
         print(e, file=sys.stderr)
         return 1

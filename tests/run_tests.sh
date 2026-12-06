@@ -127,6 +127,8 @@ run host-build sh host/build_host.sh
 # the MCP server (tools/x0x_mcp.py): a JSON-RPC round trip, an unknown tool, a scenario, a render compared
 run mcp python3 tests/host/x0x_mcp_test.py
 run songs python3 tests/host/x0x_song_test.py
+# a song built into a backup and imported back, on a base too; the song file edits (tools/x0x_song.py)
+run song-build python3 tests/host/x0x_song_build_test.py
 # the MIDI CC map (engine.c): every CC its pot's own (or an alias), a value out and
 # back in unchanged (after the host build: the engine needs its generated tables)
 ENG_U="$(echo firmware/src/dsp/bass303.c firmware/src/dsp/stab.c \
