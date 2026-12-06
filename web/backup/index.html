@@ -80,7 +80,8 @@
   <ul class="small">
     <li>A cut cable or a damaged file changes nothing. Even a power cut while X0X writes leaves either the old project
       or the new one, never a mix.</li>
-    <li>A backup made by X0X 1.3 or earlier doesn't restore.</li>
+    <li>A backup restores only into a firmware with the same data format. One made on 1.4 goes back into 1.4.x only,
+      and one made on 1.5 or later goes into 1.5 and later. A backup made by X0X 1.3 or earlier doesn't restore.</li>
     <li>The browser asks once for permission to use MIDI with SysEx. Allow it, and close other apps that use the
       FM-1's MIDI first.</li>
     <li>You can also back up from a terminal. Run <code>python3 tools/x0x_backup.py</code> in X0X's repository. It does
@@ -101,7 +102,10 @@ const PB = (() => {
   const MAGIC = [0x32, 0x58, 0x30, 0x42], VERSION = 1, NOBJ = 6, HEAD = 16, REC = 8, PAYLOAD_MAX = 3840, MAXDATA = 512;   // "2X0B"
   const OBJ_IDS = [0, 1, 2, 3, 5, 6];       // OBJ_SET, OBJ_SOUND, OBJ_PAT0, OBJ_PAT1, OBJ_SONG, OBJ_MOTION (not OBJ_PANEL)
   const PLAYING = 10, DECLINED = 11;
-  const X0X = "FM-1_9";                                            // X0X's package identity
+  const X0X = "FM-1_8", STOCK = "FM-1_9";                          // our build's package identity; X0X's own releases
+  const PROJ_MAGIC = 0x50305832, SET_FORMAT = 1;                   // the settings object's head (x0x.h), "2X0P"
+  // the first release of each data format (x0x.h DATA_FORMAT), oldest first: as tools/x0x_backup.py's
+  const DATA_FORMATS = [[[1, 4, 0], 1], [[1, 5, 0], 2]];
   const DELAY = { poll: 500, idle: 10000, ask: 75000, first: 3000, hs: 1000, hsFull: 600 };   // ms, as x0x_backup.py
   const ERRORS = {
     1: "the file's size", 2: "the transfer (a piece of the file did not arrive)", 3: "the file's head",
@@ -216,6 +220,59 @@ const PB = (() => {
     return `${parts.length ? parts.join(", ") : "an empty project"} (${total.toLocaleString("en")} bytes)`;
   }
 
+  // FM-1_8XXYYZZ -> [X, Y, Z]; null for a dev build or anything else
+  function versionOf(id) {
+    const m = /^FM-1_8(\d\d)(\d\d)(\d\d)$/.exec(id);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  }
+  const vtext = (v) => `${v[0]}.${v[1]}` + (v[2] ? `.${v[2]}` : "");
+  const before = (a, b) => (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0;
+  const formatOf = (v) => DATA_FORMATS.reduce((have, [first, f]) => (before(v, first) ? have : f), null);
+  // the releases that read data format fmt, in words; null if this page doesn't know it
+  function releases(fmt) {
+    const i = DATA_FORMATS.findIndex((d) => d[1] === fmt);
+    if (i < 0) return null;
+    const first = DATA_FORMATS[i][0], next = DATA_FORMATS[i + 1] && DATA_FORMATS[i + 1][0];
+    if (!next) return `${vtext(first)} and later`;
+    if (next[0] === first[0] && next[1] === first[1] + 1) return `${first[0]}.${first[1]}.x only`;
+    return `${vtext(first)} up to, not including, ${vtext(next)}`;
+  }
+  // the format words of the sound's and the stream's objects (each payload starts with its own), sorted
+  const dataFormats = (objs) => [...new Set(objs.filter((x) => x.obj !== 0 && x.data.length)
+    .map((x) => (x.data.length >= 4 ? u32(x.data, 0) : 0)))].sort((a, b) => a - b);
+  function settingsOk(objs) {                                      // absent, or this build's
+    const d = (objs.find((x) => x.obj === 0) || { data: [] }).data;
+    return !d.length || (d.length >= 8 && u32(d, 0) === SET_FORMAT && u32(d, 4) === PROJ_MAGIC);
+  }
+  // why no firmware of ours takes this backup, or null
+  function unusable(objs) {
+    if (!settingsOk(objs)) return "Its settings are in another format, so it doesn't restore into this build.";
+    const f = dataFormats(objs);
+    if (f.length > 1) return `It mixes data formats (${f.join(", ")}), so it doesn't restore.`;
+    if (f.length && !releases(f[0])) return `It's in data format ${f[0]}, which this page doesn't know.`;
+    return null;
+  }
+  function describe(objs) {                                        // what it restores into
+    const why = unusable(objs);
+    if (why) return why;
+    const f = dataFormats(objs);
+    if (!f.length) return `No sounds or patterns in it. It restores into X0X ${vtext(DATA_FORMATS[0][0])} and later.`;
+    return `Data format ${f[0]}: it restores into X0X ${releases(f[0])}.`;
+  }
+  // why this backup doesn't go into the FM-1 that says it is id, or null
+  function whyNot(objs, id) {
+    const v = versionOf(id);
+    if (!v) return `The FM-1 runs a dev build (${id}), whose data format isn't known. Install a release first.`;
+    const why = unusable(objs);
+    if (why) return why;
+    const f = dataFormats(objs);
+    if (f.length && f[0] !== formatOf(v)) {
+      return `The backup is in data format ${f[0]} (it restores into X0X ${releases(f[0])}), but the FM-1 runs ` +
+             `${vtext(v)}, data format ${formatOf(v)}.`;
+    }
+    return null;
+  }
+
   // send a handshake -> the identity answered, null (no answer in ms), false (the send failed)
   async function ask(link, query, ms) {
     if (!link.send(query)) return false;
@@ -258,10 +315,13 @@ const PB = (() => {
       try { await input.open(); await output.open(); } catch (_) { continue; }
       const link = makeLink(input, output);
       const id = await handshake(link);
-      if (id && id.startsWith(X0X)) return { link, id, name: input.name };
+      const v = id && versionOf(id);
+      if (id && id.startsWith(X0X) && (!v || formatOf(v))) return { link, id, name: input.name };
       if (id) other = other || id;
       link.close();
     }
+    if (other && other.startsWith(STOCK)) throw fail("model", `The FM-1 runs X0X's own release (${other}). This page is for our build: use X0X's own backup page for it.`);
+    if (other && versionOf(other)) throw fail("model", `The FM-1 runs X0X ${vtext(versionOf(other))}, whose backups are another format. This page needs ${vtext(DATA_FORMATS[0][0])} or later.`);
     if (other) throw fail("model", `The FM-1 runs other firmware (${other}), not X0X. Install X0X first.`);
     throw fail("notfound", "X0X not found. Plug the FM-1 in with a USB data cable, close other apps that use its MIDI, and try again.");
   }
@@ -300,9 +360,12 @@ const PB = (() => {
     }
   }
 
-  // send a checked backup image: answer X0X's reads until it reports -> 0 restored, else its code (PLAYING, DECLINED, ...)
-  async function restore(link, image, onEvent = () => {}) {
-    parse(image);                                                  // (the page checked it already: never send a bad one)
+  // send a checked backup image to the FM-1 find() gave: answer X0X's reads until it reports -> 0 restored, else its
+  // code (PLAYING, DECLINED, ...)
+  async function restore(dev, image, onEvent = () => {}) {
+    const { link, id } = dev;
+    const why = whyNot(parse(image).objs, id);                     // never send a bad one, or another data format's
+    if (why) throw fail("file", `${why} Nothing was sent.`);
     link.drain();
     link.send(frame(RS_REQ, [...le32(image.length), ...le32(crc32(image))]));
     let last = Date.now(), idle = DELAY.first, asked = 0;
@@ -334,6 +397,7 @@ const PB = (() => {
   }
 
   return { HS_QUERY, HS_FULL, RS_REQ, BU_REQ, BU_END, OK_ADDR, ASK_ADDR, FAIL_ADDR, MAGIC, VERSION, NOBJ, PLAYING, DECLINED, X0X, DELAY, ERRORS,
+           versionOf, dataFormats, settingsOk, unusable, describe, whyNot,
            pack7, unpack7, crc32, frame, parseFrame, response, parseRequest, parseIdentity, parse, summary, find, backup, restore };
 })();
 // --- backup protocol: end
@@ -418,8 +482,12 @@ $("backup").addEventListener("click", async () => {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     progress(null);
-    say(`Done. <b>${esc(name)}</b> is in your downloads. It holds ${esc(PB.summary(PB.parse(image).objs))}.` +
-        (flags & 1 ? "<br>X0X was playing, so changes it hadn't saved yet aren't in it. To include them, stop X0X and back up again." : ""));
+    const { objs } = PB.parse(image);
+    const stale = PB.versionOf(dev.id) && PB.whyNot(objs, dev.id);   // after an update nothing has been saved since
+    say(`Done. <b>${esc(name)}</b> is in your downloads. It holds ${esc(PB.summary(objs))}. ${esc(PB.describe(objs))}` +
+        (flags & 1 ? "<br>X0X was playing, so changes it hadn't saved yet aren't in it. To include them, stop X0X and back up again." : "") +
+        (stale ? `<br>But this FM-1 can't take it back. ${esc(stale)} Press <kbd>SAVE</kbd> on the FM-1, then back up again.` : ""),
+        stale ? "err" : "");
   } catch (e) {
     progress(null);
     say(esc(e.message), "err");
@@ -438,10 +506,13 @@ $("file").addEventListener("change", async (e) => {
     try {
       const image = new Uint8Array(await f.arrayBuffer());
       const { flags, objs } = PB.parse(image);
-      picked = { image, name: f.name };
-      info.innerHTML = `<b>${esc(f.name)}</b>: ${esc(PB.summary(objs))}${flags & 1 ? ", taken while X0X was playing" : ""}.`;
+      info.innerHTML = `<b>${esc(f.name)}</b>: ${esc(PB.summary(objs))}${flags & 1 ? ", taken while X0X was playing" : ""}. ${esc(PB.describe(objs))}`;
       info.hidden = false;
-      say("Ready to restore. Stop X0X first, then press Restore.");
+      if (PB.unusable(objs)) say(`${esc(f.name)}: ${esc(PB.unusable(objs))}`, "err");
+      else {
+        picked = { image, name: f.name };
+        say("Ready to restore. Stop X0X first, then press Restore.");
+      }
     } catch (err) {
       say(`${esc(f.name)}: ${esc(err.message)}`, "err");
     }
@@ -458,7 +529,7 @@ $("restore").addEventListener("click", async () => {
     dev = await connect();
     say("Sending the backup to X0X&hellip;");
     progress(0);
-    const code = await PB.restore(dev.link, picked.image, (what, pct) => {
+    const code = await PB.restore(dev, picked.image, (what, pct) => {
       if (what === "progress") { sayPct("send", `Sending the backup: ${Math.floor(pct)} percent`, pct); progress(pct); }
       if (what === "ask") {
         progress(100);

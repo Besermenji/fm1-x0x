@@ -3,8 +3,9 @@
 > **This is a modified version of [X0X](https://github.com/charlesvestal/fm1-x0x), modified by
 > Besermenji, 2026-11-27.** It's based on X0X 1.3. It plays two 303s and a chord STAB, and follows
 > another box's Program Changes. The USB name is "X0X VB RIG FM-1", and the firmware number starts
-> with 8 instead of 9 (`./build.sh --release 1.5` gives `FM-1_8010500`). X0X's backup script and backup
-> page refuse that number. Projects saved by X0X 1.3 or earlier don't load.
+> with 8 instead of 9 (`./build.sh --release 1.5` gives `FM-1_8010500`). Back the project up with
+> `tools/x0x_backup.py` (docs/MANUAL.md, "Back up your project"): X0X's own backup page refuses
+> that number. Projects saved by X0X 1.3 or earlier don't load.
 
 X0X turns the M-VAVE FM-1 into two **303s** with an acid line generator and a chord **STAB**, made
 to play beside a drum machine. Each part can play its own pattern, you can string patterns into a

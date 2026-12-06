@@ -625,37 +625,38 @@ with them on, switch it off and on again.
 
 ### Back up your project
 
-> **Not with this build yet.** The backup page and `tools/x0x_backup.py` below refuse its firmware
-> number, which starts with 8.
-
 X0X keeps one project. To keep more, or to keep yours while you try other firmware, save it to a
-file on your computer and load it back later. Open the
-[backup page](https://charlesvestal.github.io/fm1-x0x/backup/) in Chrome or Edge, with your FM-1
-connected by USB.
-
-To back up, press Back up. The project goes to an .x0b file in your downloads, with the sounds,
-all 32 patterns, the song, the knob motion, the tempo and the settings. X0X can keep playing, but
-changes it hasn't saved yet only go in the file when it's stopped.
-
-To restore, stop X0X, choose a backup and press Restore. X0X checks the whole file before anything
-changes. Then its screen asks RESTORE FROM USB? Press SEL to restore, or HOME to keep what you
-have. The backup replaces the project on the FM-1, and X0X loads it at once.
-
-A backup made by X0X 1.3 or earlier doesn't restore.
-
-<details><summary>From the command line</summary>
-
-With the FM-1 connected, run:
+file on your computer and load it back later. With the FM-1 connected by USB, and Python with
+`mido` and `python-rtmidi` (section 1), run this in X0X's folder:
 
 ```
 python3 tools/x0x_backup.py backup my-song.x0b
 python3 tools/x0x_backup.py restore my-song.x0b
 ```
 
-`python3 tools/x0x_backup.py info my-song.x0b` shows what a backup holds. The files are the same
-as the ones the backup page makes.
+A backup is an .x0b file with the sounds, all 32 patterns, the song, the knob motion, the tempo and
+the settings. X0X can keep playing while it's backed up, but changes it hasn't saved yet only go in
+the file when it's stopped.
 
-</details>
+To restore, stop X0X and run `restore`. The tool asks first. X0X checks the whole file before
+anything changes, then its screen asks RESTORE FROM USB? Press SEL to restore, or HOME to keep what
+you have. The backup replaces the project on the FM-1, and X0X loads it at once.
+
+**Which backups go back.** The sounds and patterns are saved in a data format, and a backup
+restores only into a firmware with the same one. The tool refuses any other before it sends
+anything.
+
+| Backup made on | Data format | Restores into |
+|---|---|---|
+| 1.4 or 1.4.1 | 1 | 1.4.x only |
+| 1.5 or later | 2 | 1.5 and later |
+| 1.3.x, or X0X's own releases | (another kind of file) | Does not restore into this build |
+
+`python3 tools/x0x_backup.py info my-song.x0b` shows what a backup holds and what it restores into.
+If you back up just after an update that changed the data format, and nothing has been saved since,
+the tool warns you: press SAVE on the FM-1 and back up again.
+
+The backup page on X0X's own website is for X0X's releases and refuses this build's firmware number.
 
 ---
 

@@ -5,11 +5,14 @@ image the device's code made in tests/backup_test.c (firmware/src/backup.c's for
 streams a backup in backup.c's frames (128 bytes, then the end frame) and pulls a restore as restore_rx() does (the
 head, each record, its payload in 512s, the tail, then the question and the result). Checked: the backup written
 byte for byte; a restore sent whole and taken only on SEL; playing (STOP FIRST), HOME, a damaged file, another
-version's and Polly's (nothing sent), not X0X, an X0X that stops asking.
+version's and Polly's (nothing sent), not X0X, X0X's own releases, ours before 1.4, an X0X that stops asking; the
+data formats: another one than the FM-1's, mixed, another magic and a dev build (nothing sent), a backup the FM-1
+could not take back (warned), and the tool's table against x0x.h.
 Run from the repo root:  python3 tests/x0x_backup_test.py IMAGE"""
 import io
 import os
 import queue
+import re
 import shutil
 import struct
 import sys
@@ -62,7 +65,7 @@ def dev_frame(cmd, body):
 
 
 class FakeX0X:
-    def __init__(self, image, identity="FM-1_9001008", playing=False, answer=True, stall_after=None, flags=0):
+    def __init__(self, image, identity="FM-1_8010500", playing=False, answer=True, stall_after=None, flags=0):
         self.image, self.identity, self.playing, self.answer = image, identity, playing, answer
         self.stall_after, self.flags = stall_after, flags
         self.req, self.asked, self.pull, self.wanted, self.reads = None, 0, None, None, 0
@@ -216,6 +219,80 @@ ok(B.VERSION == 1 and struct.unpack_from("<H", img, 4)[0] == 1, "the device's ba
 dev = FakeX0X(other, identity="FM-1_3000401")
 ok(B.main(["restore", path, "--yes"], backend=dev, out=io.StringIO()) == I.EXIT["model"] and dev.image == other,
    "not X0X (Polly's identity): refused")
+
+# ---- the data formats: 1.4 saved format 1, 1.5 format 2 (the device's image, backup_test)
+def restamped(fmt, only=None):
+    """the image's objects with the sound's and the stream's format words set (only: of these objects)"""
+    return B.build([(o, struct.pack("<I", fmt) + d[4:] if d and o and (only is None or o in only) else d)
+                    for o, d in objs])
+
+
+def run(args, dev):
+    msg, err = io.StringIO(), io.StringIO()
+    old, sys.stderr = sys.stderr, err
+    try:
+        rc = B.main(args, backend=dev, out=msg)
+    finally:
+        sys.stderr = old
+    return rc, msg.getvalue() + err.getvalue()
+
+
+ok(B.data_formats(objs) == [2] and B.settings_ok(objs), "the device's image: data format 2, this build's settings")
+rc, said = run(["info", path], None)
+ok(rc == 0 and "data format 2: restores into X0X 1.5 and later" in said, "info: the data format and where it goes")
+v1 = path + ".v1"
+open(v1, "wb").write(restamped(1))
+rc, said = run(["info", v1], None)
+ok(rc == 0 and "data format 1: restores into X0X 1.4.x only" in said, "info: a 1.4 backup")
+for what, file, ident, want in (("a 1.4 backup into 1.5", v1, "FM-1_8010500", "data format 1"),
+                                ("a 1.5 backup into 1.4.1", path, "FM-1_8010401", "runs 1.4.1, data format 1"),
+                                ("a restore into a dev build", path, "FM-1_800", "dev build")):
+    dev = FakeX0X(other, identity=ident)
+    rc, said = run(["restore", file, "--yes"], dev)
+    ok(rc == 2 and dev.req is None and dev.image == other and want in said, f"{what}: refused, nothing sent")
+dev = FakeX0X(other, identity="FM-1_8010401")
+ok(run(["restore", v1, "--yes"], dev)[0] == 0 and dev.image == open(v1, "rb").read(), "a 1.4 backup into 1.4.1")
+dev = FakeX0X(other, identity="FM-1_8010600")
+ok(run(["restore", path, "--yes"], dev)[0] == 0 and dev.image == img, "a 1.5 backup into a later release")
+empty = path + ".set"
+open(empty, "wb").write(B.build([(o, d if o == 0 else b"") for o, d in objs]))
+dev = FakeX0X(other, identity="FM-1_8010401")
+ok(run(["restore", empty, "--yes"], dev)[0] == 0, "settings only: no data format to differ")
+for what, image, want in (("mixed data formats", restamped(1, only={1}), "mixes data formats (1, 2)"),
+                          ("a data format of the future", restamped(9), "does not know"),
+                          ("another magic", B.build([(o, d[:4] + b"X0X0" + d[8:] if o == 0 else d) for o, d in objs]),
+                           "another format")):
+    open(path + ".m", "wb").write(image)
+    dev = FakeX0X(other)
+    rc, said = run(["restore", path + ".m", "--yes"], dev)
+    ok(rc == 2 and dev.req is None and dev.asked == 0 and want in said, f"{what}: refused, nothing sent")
+dev = FakeX0X(restamped(1))                       # flashed to 1.5, nothing saved since
+rc, said = run(["backup", path + ".stale"], dev)
+ok(rc == 1 and open(path + ".stale", "rb").read() == restamped(1) and "Press SAVE" in said,
+   "a project the FM-1's firmware does not load: written, warned (exit 1)")
+dev = FakeX0X(img, identity="FM-1_800")
+ok(run(["backup", path + ".dev"], dev)[0] == 0, "a dev build backs up")
+for what, ident, want in (("X0X's own release", "FM-1_9001008", "X0X's own release"),
+                          ("our 1.3.2", "FM-1_8010302", "needs 1.4 or later")):
+    for args in (["backup", path + ".no"], ["restore", path, "--yes"]):
+        dev = FakeX0X(img, identity=ident)
+        rc, said = run(args, dev)
+        ok(rc == I.EXIT["model"] and dev.req is None and want in said and not os.path.exists(path + ".no"),
+           f"{what}, {args[0]}: refused")
+
+head = (ROOT / "firmware/src/app/x0x.h").read_text()
+
+
+def defined(name):
+    return int(re.search(rf"#define {name} +(0x[0-9A-Fa-f]+|\d+)u", head)[1], 0)
+
+
+ok((B.PROJ_MAGIC, B.SET_FORMAT, B.DATA_FORMATS[-1][1]) ==
+   (defined("PROJ_MAGIC"), defined("SET_FORMAT"), defined("DATA_FORMAT")),
+   "the tool's formats are x0x.h's (a new one: a DATA_FORMATS line)")
+table = "[" + ", ".join("[[%d, %d, %d], %d]" % (*v, f) for v, f in B.DATA_FORMATS) + "]"
+ok(f"const DATA_FORMATS = {table};" in (ROOT / "web/backup/index.html").read_text(), "... and the web page's")
+
 dev = FakeX0X(other, stall_after=5)
 ok(B.main(["restore", path, "--yes"], backend=dev, out=io.StringIO()) == I.EXIT["stopped"] and dev.image == other,
    "the FM-1 stops asking: exit 4, nothing changed")
