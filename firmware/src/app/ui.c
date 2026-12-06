@@ -77,6 +77,11 @@ typedef struct {
     uint8_t outline[232];              /* the break loop's outline */
     uint8_t outline_ok, outline_slot;
     uint8_t song_sel;                  /* the SONG screen's bar */
+    /* a Program Change switches patterns under whatever the hands are doing: */
+    uint8_t copy_ppat[NPARTS];         /* what a paste copies: each part's pattern as SAVE went down */
+    uint8_t ask_ppat[NPARTS];          /* each part's pattern as a question was asked: what CLEAR clears */
+    uint8_t step_ppat;                 /* the pattern of the step held */
+    int8_t pc_bank;                    /* HOME's bank a PC wants, once no pattern key or SAVE is held; -1 none */
 } ui_t;
 static ui_t ui;
 static uint8_t any_button;             /* a button has been pressed since power-on (the footer's first line) */
@@ -183,7 +188,7 @@ static void warn(const char *a, const char *b) { say_as(a, b, ANN_NOW | ANN_KEEP
 enum { R_NONE, R_ENG, R_SWING, R_DLEN, R_DRATE, R_BLEN, R_BRATE, R_BDIR, R_BTRANS, R_GEN, R_BRKSET,
        R_BRKSLOT, R_TEMPO, R_ACCENT, R_CLKOUT, R_NOTEOUT, R_PALETTE, R_KEYLED, R_KEYSOUND, R_AUTOSAVE, R_ACT, R_SBAR, R_SPAT,
        R_SLEN, R_STALLS, R_HDR, R_TAPE, R_MIDICH, R_OUTLOUD, R_SREP, R_BATT, R_USBFULL, R_FREEPLAY, R_CORES, R_CCOUT,
-       R_MIXCH };   /* R_TAPE: FX's one-knob TAPE (DIGI .. worn tape) */          /* R_HDR: a list's section header (a = its group), never selected */
+       R_MIXCH, R_PCCH };   /* R_TAPE: FX's one-knob TAPE (DIGI .. worn tape) */          /* R_HDR: a list's section header (a = its group), never selected */
 typedef struct { uint8_t kind, a, b, c; } pref_t;
 #define PR(k, a, b, c) ((pref_t){(k), (a), (b), (c)})
 #define NONE PR(R_NONE, 0, 0, 0)
@@ -234,6 +239,7 @@ static const x0x_param_t CORES_P = {"2ND CORE", 1, 0, CORES_N};   /* proj.set.on
 static const char *const CCOUT_N[] = {"OFF", "KNOBS", "ALL"};
 static const x0x_param_t CCOUT_P = {"CC OUT", 2, 0, CCOUT_N};       /* proj.set.cc_out: CC_OUT_* */
 static const x0x_param_t MIXCH_P = {"MIX MIDI CH", 16, 1, 0};       /* 0 = OFF, 1-16 */
+static const x0x_param_t PCCH_P = {"PC IN CH", 16, 0, 0};           /* proj.set.pc_ch: 0 = OFF, 1-16 */
 static const x0x_param_t FREEPLAY_P = {"FREE PLAY", 1, 0, ONOFF_N};
 static const x0x_param_t SREP_P = {"REPEAT", 7, 0, 0};    /* the bar plays 1-8 times */
 static const char *const BATT_N[] = {"EMPTY", "1/3", "2/3", "FULL", "USB POWER", "..."};
@@ -302,6 +308,7 @@ static const x0x_param_t *pref_desc(pref_t r)
     case R_CORES: return &CORES_P;
     case R_CCOUT: return &CCOUT_P;
     case R_MIXCH: return &MIXCH_P;
+    case R_PCCH: return &PCCH_P;
     case R_FREEPLAY: return &FREEPLAY_P;
     case R_SREP: return &SREP_P;
     case R_BATT: return &BATT_P;
@@ -362,6 +369,7 @@ static int pref_get(pref_t r)
     case R_CORES: return proj.set.one_core;
     case R_CCOUT: return proj.set.cc_out <= CC_OUT_ALL ? proj.set.cc_out : CC_OUT_OFF;
     case R_MIXCH: return !proj.set.mix_ch ? 1 : proj.set.mix_ch > 16 ? 0 : proj.set.mix_ch;
+    case R_PCCH: return proj.set.pc_ch <= 16 ? proj.set.pc_ch : 0;
     case R_FREEPLAY: return ui.freeplay[r.a];
     case R_SREP: return ui.song_sel < song()->len ? song()->bar[ui.song_sel].mute >> 5 : 0;
     case R_BATT: return plat_battery() < 0 ? 5 : plat_battery();
@@ -444,6 +452,7 @@ static void pref_set(pref_t r, int v)
         break;
     case R_CCOUT: proj.set.cc_out = (uint8_t)v; project_apply_cc(); break;
     case R_MIXCH: proj.set.mix_ch = (uint8_t)(v ? v : 17); project_apply_cc(); break;
+    case R_PCCH: proj.set.pc_ch = (uint8_t)v; project_apply_pc(); break;
     case R_FREEPLAY:
         ui.freeplay[r.a] = (uint8_t)v;
         if (!v && kbd_held_note[r.a]) {                /* a key still down: let it go */
@@ -681,7 +690,8 @@ static void pref_value_of(pref_t r, int v, char *num, char *unit)
     case R_SBAR: put_i(num, v + 1); return;
     case R_SPAT: num[0] = 'P'; put_i(num + 1, v + 1); return;
     case R_MIDICH:
-    case R_MIXCH: if (v) put_i(num, v); else put_s(num, "OFF"); return;
+    case R_MIXCH:
+    case R_PCCH: if (v) put_i(num, v); else put_s(num, "OFF"); return;
     case R_SREP: num[0] = 'x'; put_i(num + 1, v + 1); return;
     case R_SLEN: put_i(num, v); put_s(unit, "bar"); return;
     default: put_i(num, v); return;
@@ -1021,6 +1031,7 @@ static void open_global(void)
         list_add(PR(R_MIDICH, p, 0, 0));
     list_add(PR(R_CCOUT, 0, 0, 0));
     list_add(PR(R_MIXCH, 0, 0, 0));
+    list_add(PR(R_PCCH, 0, 0, 0));
     list_rows[ui.list_n++] = PR(R_HDR, GR_AUDIO, 0, 0);
     list_add(PR(R_OUTLOUD, 0, 0, 0));
     list_add(PR(R_USBFULL, 0, 0, 0));
@@ -1045,6 +1056,14 @@ static void open_global(void)
     ui.overlay = O_LIST;
 }
 
+/* each part's pattern now, kept for a gesture that ends later (a Program Change can switch them meanwhile) */
+static void ppat_keep(uint8_t *to)
+{
+    int p;
+    for (p = 0; p < NPARTS; p++)
+        to[p] = seq.ppat[p];
+}
+
 /* ================================================================ questions === */
 static void ask(int act, int arg, const char *q1, const char *q2)
 {
@@ -1052,6 +1071,7 @@ static void ask(int act, int arg, const char *q1, const char *q2)
     ui.ask_arg = (uint16_t)arg;
     put_s(ui.ask_q[0], q1);
     put_s(ui.ask_q[1], q2 ? q2 : "");
+    ppat_keep(ui.ask_ppat);
     ui.overlay = O_ASK;
 }
 
@@ -1186,7 +1206,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         break;
     case B_SAVE: {                                   /* the pattern a copy takes */
         static char cp[40], cl[32];
-        put_s(put_i(put_s(cp, "+ WHITE KEY: PASTE P"), seq.ppat[PART_909] + 1), " THERE");
+        put_s(put_i(put_s(cp, "+ WHITE KEY: PASTE P"), ui.copy_ppat[PART_909] + 1), " THERE");
         put_s(put_s(cl, "+ REC: CLEAR "), PART_N[ui.part]);
         L("TAP: SAVE EVERYTHING"); L(cp); L(ui.pbank ? "    TO P17-32 (+ OCT-: P1-16)" : "    TO P1-16 (+ OCT+: P17-32)"); L(cl);
         L("+ KNOB: FORGET ITS MOTION"); L(proj.set.autosave_off ? "AUTOSAVE IS OFF" : "STOPPED: SAVES BY ITSELF");
@@ -1235,7 +1255,7 @@ static void copy_tick(uint32_t btn, uint32_t keys)
     if (!said && btn == m && !keys && !(ui.btn_used & m) && ui.overlay != O_ASK &&
         plat_ms() - ui.down_t[B_SAVE] >= COPY_HOLD && (int32_t)(ui.turn_t - ui.down_t[B_SAVE]) <= 0) {
         char t[16];
-        put_s(put_i(put_s(t, "P"), seq.ppat[PART_909] + 1), " COPIED");
+        put_s(put_i(put_s(t, "P"), ui.copy_ppat[PART_909] + 1), " COPIED");
         say(t, 0);
         said = 1;
     }
@@ -1599,28 +1619,28 @@ static void run_action(int act, int arg)
     switch (act) {
     case ACT_SAVE: save_project(); break;
     case ACT_CLEAR_PART:
-        clear_part(pat_of(arg), arg);
-        clear_lanes(seq.ppat[arg], arg);
+        clear_part(&proj.pat[ui.ask_ppat[arg]], arg);
+        clear_lanes(ui.ask_ppat[arg], arg);
         mark_dirty();
         say("CLEARED ", PART_N[arg]);
         break;
     case ACT_CLEAR_PAT: {
         int i;
         for (i = 0; i < NPARTS; i++) {
-            clear_part(pat_of(i), i);
-            clear_lanes(seq.ppat[i], i);
+            clear_part(&proj.pat[ui.ask_ppat[i]], i);
+            clear_lanes(ui.ask_ppat[i], i);
         }
         mark_dirty();
         say("PATTERN CLEARED", 0);
         break;
     }
     case ACT_COPY: {                                  /* arg: the pattern to paste onto (all five parts, */
-        int dst = arg & 0xFF, i, rc = 0;              /* each as it plays now) */
+        int dst = arg & 0xFF, i, rc = 0;              /* each as it played when SAVE went down) */
         for (i = 0; i < NPARTS; i++)
-            if (seq.ppat[i] != dst)
-                rc |= copy_part(dst, seq.ppat[i], i);
+            if (ui.copy_ppat[i] != dst)
+                rc |= copy_part(dst, ui.copy_ppat[i], i);
         mark_dirty();
-        q = put_i(put_s(t, "P"), seq.ppat[PART_909] + 1);
+        q = put_i(put_s(t, "P"), ui.copy_ppat[PART_909] + 1);
         put_i(put_s(q, " PASTED TO P"), dst + 1);
         if (rc)
             warn("MOTION FULL: NOT ALL PASTED", 0);
@@ -1992,6 +2012,7 @@ static void drum_step(int white, int down)
         return;
     }
     ui.hold_step = (int8_t)s;
+    ui.step_ppat = seq.ppat[ui.part];
     ui.hold_used = 0;
     ui.hold_created = !sm_get(bits, s);
     if (ui.hold_created) {
@@ -2221,6 +2242,7 @@ static void bass_step_key(int white, int down)
     }
     if (down) {                                       /* an empty step is on at once: hold it to edit it */
         ui.held_step = (int8_t)s;
+        ui.step_ppat = seq.ppat[ui.part];
         ui.step_edited = 0;
         ui.step_created = bstep_gate(&bp->step[s]) == G_REST;
         if (ui.step_created) {
@@ -2246,11 +2268,11 @@ static void bass_step_key(int white, int down)
     }
 }
 
-static int all_on(int w)                               /* every part plays pattern w */
+static int all_on(int w)                               /* the copy is pattern w, every part of it */
 {
     int p;
     for (p = 0; p < NPARTS; p++)
-        if (seq.ppat[p] != w)
+        if (ui.copy_ppat[p] != w)
             return 0;
     return 1;
 }
@@ -2422,6 +2444,7 @@ static void key_event(int k, int down)
             engine_brk_live(bl, down);
         else if (w >= 0 && down) {                     /* as the drums: empty on at once, a tap takes it off */
             ui.brk_held = (int8_t)w;
+            ui.step_ppat = seq.ppat[ui.part];
             ui.hold_used = 0;
             ui.hold_created = !((bp->steps >> w) & 1u);
             if (ui.hold_created) {
@@ -2595,6 +2618,7 @@ static void button_tap(int b)
         if (ui.btn & (1u << B_SAVE)) {               /* SAVE + OCT: the bank a copy goes to */
             ui.btn_used |= 1u << B_SAVE;
             ui.pbank = (uint8_t)up;
+            ui.pc_bank = -1;
             say(up ? "COPY TO P17-32" : "COPY TO P1-16", 0);
             ui.help = 0;
         } else if (steps_view() && is_303() && !ui.rec && ui.held_step >= 0) {   /* a held step: its octave */
@@ -2631,6 +2655,7 @@ static void button_tap(int b)
             }
         } else if (ui.view == V_HOME || ui.view == V_SONG) {   /* the pattern bank: 1-16, 17-32 */
             ui.pbank = (uint8_t)up;
+            ui.pc_bank = -1;
             say(up ? "PATTERNS 17-32" : "PATTERNS 1-16", 0);
         } else {
             char t[20];
@@ -2684,11 +2709,46 @@ static void tap_tempo(void)
     }
 }
 
+/* a stopped Program Change switched the pattern under a held step: the hold ends and the step stays as it is,
+ * so neither the key's release nor a knob reaches the same step of the new pattern */
+static void step_forget(void)
+{
+    if (ui.held_step >= 0 && ui.step_preview)
+        engine_bass_off(bidx());
+    if ((ui.held_step >= 0 && ui.step_edited) || ((ui.hold_step >= 0 || ui.brk_held >= 0) && ui.hold_used))
+        lock_release();
+    ui.step_preview = 0;
+    ui.held_step = ui.hold_step = ui.brk_held = -1;
+}
+
+/* a PC cued pattern p: HOME shows its bank (waiting while a pattern key or SAVE is held: a key's release and a
+ * paste go by the bank on screen) */
+static void pc_shown(int p)
+{
+    ui.pc_bank = (int8_t)(p / 16);
+    if (!seq.playing && p != ui.step_ppat)
+        step_forget();
+}
+
+static void pc_bank_tick(uint32_t btn, uint32_t keys)
+{
+    int k;
+    if (ui.pc_bank < 0 || (btn & (1u << B_SAVE)))
+        return;
+    for (k = 0; k < NKEYS; k++)
+        if ((keys >> k & 1u) && KEY_WHITE[k] >= 0)
+            return;
+    ui.pbank = (uint8_t)ui.pc_bank;
+    ui.pc_bank = -1;
+}
+
 static void input(void)
 {
     uint32_t btn = plat_buttons(), keys = plat_keys(), ch, i;
     int e;
     cc_in_drain();                                     /* MIDI in's CCs: as their knobs (midicc.c) */
+    if (engine_pc_take(&e))
+        pc_shown(e);
     kbd_rec_tick();                                    /* live recording: a held 303 key's ties */
     ch = btn ^ ui.btn;
     for (i = 0; i < NB; i++) {
@@ -2699,6 +2759,8 @@ static void input(void)
             any_button = 1;
             ui.btn_used &= ~m;
             ui.down_t[i] = plat_ms();
+            if (i == B_SAVE && ui.overlay != O_ASK)   /* what a paste will copy */
+                ppat_keep(ui.copy_ppat);
             if (i == B_SEQ && (btn & (1u << B_HOME)) && ui.overlay != O_ASK && !perf_testing()) {
                 ui.btn_used |= m | 1u << B_HOME;      /* HOME + SEQ: tap tempo (its release does nothing) */
                 tap_tempo();
@@ -2718,6 +2780,7 @@ static void input(void)
     for (i = 0; i < NKEYS; i++)
         if (ch & (1u << i))
             key_event((int)i, (keys >> i) & 1u);
+    pc_bank_tick(btn, keys);
     build_pages();
     if (!seq.playing)                                  /* PLAY plays what is on screen: the song on SONG, */
         seq.song_on = ui.view == V_SONG;               /* else the patterns; playing, it keeps going */
@@ -2779,6 +2842,11 @@ static void input(void)
         else
             seq_cue(&seq, p);
         ui.pbank = (uint8_t)(p / 16);                 /* HOME shows the bank it is in */
+        ui.pc_bank = -1;
+        if (ui.btn & (1u << B_SAVE))                  /* SAVE held: a paste copies what is turned to */
+            for (i = 0; i < NPARTS; i++)
+                if (!part_view() || (int)i == part)
+                    ui.copy_ppat[i] = (uint8_t)p;
     }
     for (i = 0; i < 4; i++) {
         if ((e = enc(EN_K1 + (int)i)) == 0)
@@ -4835,6 +4903,7 @@ void ui_init(void)
     ui.brk_held = -1;
     ui.hold_step = -1;
     ui.chain_first = -1;
+    ui.pc_bank = -1;
     ui.touched = -1;
     ui.overlay = O_NONE;
     ui.outline_ok = 0;
