@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""tools/x0x_mcp.py over its stdio: the handshake, a tool list, an unknown tool, bad arguments, a scenario run
+(its screenshot comes back as a PNG) and a render compared with itself and with a copy changed by one sample."""
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import x0x_mcp                                   # noqa: E402  (the pieces that can be checked without a process)
+fails = []
+
+
+def check(ok, what):
+    print(("  ok  " if ok else "  FAIL ") + what)
+    if not ok:
+        fails.append(what)
+
+
+p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+nid = 0
+
+
+def send(method, params=None, notify=False):
+    global nid
+    m = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        m["params"] = params
+    if not notify:
+        nid += 1
+        m["id"] = nid
+    p.stdin.write(json.dumps(m) + "\n")
+    p.stdin.flush()
+    return None if notify else json.loads(p.stdout.readline())
+
+
+def call(name, args):
+    return send("tools/call", {"name": name, "arguments": args})
+
+
+try:
+    r = send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}})
+    check(r["result"]["protocolVersion"] == "2025-03-26" and r["result"]["serverInfo"]["name"] == "x0x",
+          "initialize echoes the client's protocol version")
+    send("notifications/initialized", notify=True)
+    r = send("ping")
+    check(r["id"] == nid and r["result"] == {}, "ping answers the one after a notification (it got no reply)")
+
+    r = send("tools/list")
+    tools = {t["name"]: t for t in r["result"]["tools"]}
+    want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the six tools")
+
+    r = send("nonsense")
+    check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
+    r = call("no_such_tool", {})
+    check(r.get("error", {}).get("code") == -32602, "an unknown tool is -32602")
+    r = call("run_script", {})
+    check(r.get("error", {}).get("code") == -32602, "run_script with no source is -32602")
+    r = call("run_script", {"scenario": "stabpart", "script": "wait 1"})
+    check(r.get("error", {}).get("code") == -32602, "run_script with two sources is -32602")
+    r = call("run_script", {"scenario": "../etc"})
+    check(r.get("error", {}).get("code") == -32602, "a scenario name cannot be a path")
+
+    # the runner's lines, not the tail of a failing test's log echoed under its FAIL
+    runner = ("  ok   fastmath\n  FAIL mcp (see build/host/mcp.log)\n       ok  initialize works\n"
+              "       FAIL compare_render names it\n  skip update-loader (needs AC79_SDK)\n  ok   scenario-tour\n")
+    check(x0x_mcp.parse_runner(runner) == (2, 1, 1, ["mcp"]), "run_tests counts only the runner's own lines")
+
+    # an only that matches nothing: the runner builds the simulator and says so; that is an error, not "1 ok".
+    # (A stub for the runner: this test is itself run by the runner, which it must not start again.)
+    real_run = x0x_mcp.run
+    x0x_mcp.run = lambda cmd, timeout, env=None: (1, "  ok   host-build\nno test matches X0X_TESTS=zz*\nTESTS FAILED\n")
+    try:
+        x0x_mcp.t_run_tests({"only": "zz*"})
+        check(False, "run_tests with an only that matches nothing is an error")
+    except x0x_mcp.ToolError as ex:
+        check("no test matches" in str(ex) and "tests: 0 ok" in str(ex), "run_tests with an only that matches nothing is an error")
+    x0x_mcp.run = lambda cmd, timeout, env=None: (0, "  ok   host-build\n  ok   scenario-tour\n  skip update-loader (x)\n")
+    msg = x0x_mcp.t_run_tests({"only": "scenario-t*"})[0]["text"]
+    check(msg.startswith("tests: 1 ok, 0 failed, 1 skipped"), "a filtered run does not count the host build it made")
+    msg = x0x_mcp.t_run_tests({"only": "host-b*"})[0]["text"]
+    check(msg.startswith("tests: 2 ok"), "...unless the filter names it")
+    x0x_mcp.run = real_run
+
+    # the simulator is rebuilt when a source (or a generator) is newer than it: on a copy of a tree, not this one
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        for d in ("host", "firmware/src", "web/words", "tools", "build/host"):
+            (t / d).mkdir(parents=True)
+        (t / "host" / "x0x_host.c").write_text("x")
+        (t / "tools" / "gen_dsp_tables.py").write_text("x")
+        binary = t / "build" / "host" / "x0x_host"
+        real_root, real_host = x0x_mcp.ROOT, x0x_mcp.HOST
+        x0x_mcp.ROOT, x0x_mcp.HOST = t, binary
+        try:
+            check(x0x_mcp.host_stale(), "no simulator: stale")
+            binary.write_text("b")
+            now = time.time()
+            os.utime(t / "host" / "x0x_host.c", (now - 10, now - 10))
+            os.utime(t / "tools" / "gen_dsp_tables.py", (now - 10, now - 10))
+            os.utime(binary, (now, now))
+            check(not x0x_mcp.host_stale(), "a simulator newer than its sources is not stale")
+            os.utime(t / "host" / "x0x_host.c", (now + 5, now + 5))
+            check(x0x_mcp.host_stale(), "a source newer than the simulator: stale")
+            os.utime(t / "host" / "x0x_host.c", (now - 10, now - 10))
+            os.utime(t / "tools" / "gen_dsp_tables.py", (now + 5, now + 5))
+            check(x0x_mcp.host_stale(), "a generator newer than the simulator: stale")
+        finally:
+            x0x_mcp.ROOT, x0x_mcp.HOST = real_root, real_host
+
+    # an absolute wav name is below the output directory, as the simulator joins it: nothing of /tmp is read
+    r = call("compare_render", {"script": "wav /tmp/x0x_mcp_abs.wav\nwait 50\nwavstop\n", "reference_wav": str(ROOT / "build" / "host" / "none.wav")})
+    check(r.get("error", {}).get("code") == -32602, "compare_render needs a reference that exists")
+    fd, name = tempfile.mkstemp(prefix="x0x_mcp_abs", suffix=".wav")      # (its own file: runs may be at once)
+    ghost = Path(name)
+    with os.fdopen(fd, "wb") as f:
+        f.write(b"not a wav")
+    try:
+        r = call("compare_render", {"script": f"wav {ghost}\nwait 50\nwavstop\n", "reference_wav": str(ghost)})
+        check("error" in r or r["result"]["isError"], "an absolute wav name does not compare the file it names")
+        r = call("run_script", {"script": f"wav {ghost}\nwait 50\nwavstop\n"})
+        check("peak" not in r["result"]["content"][0]["text"], "run_script does not report the WAV an absolute name names")
+    finally:
+        ghost.unlink()
+
+    # malformed requests do not end the server
+    for bad in ({"jsonrpc": "2.0", "id": 90, "method": "initialize", "params": [1]},
+                {"jsonrpc": "2.0", "id": 91, "method": "tools/call", "params": {"name": []}},
+                {"jsonrpc": "2.0", "id": 92, "method": ["x"]},
+                [1, 2]):
+        p.stdin.write(json.dumps(bad) + "\n")
+        p.stdin.flush()
+        reply = json.loads(p.stdout.readline())
+        check("error" in reply, f"a malformed request gets an error: {json.dumps(bad)[:50]}")
+    check(send("ping")["result"] == {}, "the server still answers after them")
+
+    r = call("list_scenarios", {})
+    check("stabpart:" in r["result"]["content"][0]["text"], "list_scenarios lists stabpart")
+
+    r = call("run_script", {"scenario": "stabpart"})
+    res = r["result"]
+    kinds = [c["type"] for c in res["content"]]
+    png = next((c for c in res["content"] if c["type"] == "image"), None)
+    check(not res["isError"] and "text" in kinds and png is not None, "run_script stabpart: text and an image")
+    check(png is not None and base64.b64decode(png["data"])[:8] == b"\x89PNG\r\n\x1a\n", "the image is a PNG")
+
+    r = call("run_script", {"script": "wait 100\nexpect playing 1\n"})
+    check(r["result"]["isError"], "a failing expect makes the run an error")
+
+    r = call("run_script", {"script": "wait 300\nwav a.wav\ntap PLAY\nwait 800\nwavstop\n"})
+    check(not r["result"]["isError"] and "a.wav" in r["result"]["content"][0]["text"]
+          and "peak" in r["result"]["content"][0]["text"], "run_script reports a WAV's peak and RMS")
+    wavdir = sorted((ROOT / "build" / "mcp").glob("run_script-*"))[-1]
+
+    scr = "wait 300\nwav a.wav\ntap PLAY\nwait 800\nwavstop\n"
+    ref = wavdir / "a.wav"
+    r = call("compare_render", {"script": scr, "reference_wav": str(ref)})
+    txt = r["result"]["content"][0]["text"]
+    check(not r["result"]["isError"] and "identical, bit for bit" in txt, "compare_render: identical to its own render")
+
+    bad = wavdir / "b.wav"
+    shutil.copy(ref, bad)
+    raw = bytearray(bad.read_bytes())
+    at = 44 + 4 * 5000 + 2          # frame 5000, the right channel, its low byte (past the first notes' silence)
+    raw[at] ^= 1
+    bad.write_bytes(bytes(raw))
+    r = call("compare_render", {"script": scr, "reference_wav": str(bad)})
+    txt = r["result"]["content"][0]["text"]
+    check("DIFFERENT" in txt and "frame 5000" in txt and "channel 1" in txt, "compare_render names the changed sample")
+
+    r = call("compare_render", {"script": "wait 10\n", "reference_wav": str(ref)})
+    check(r.get("error", {}).get("code") == -32602, "compare_render of a script with no wav line is -32602")
+
+    # .mcp.json starts the server from any directory of the repo
+    cfg = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["x0x"]
+    for sub in ("firmware", "host"):
+        q = subprocess.run([cfg["command"]] + cfg["args"], cwd=ROOT / sub, capture_output=True, text=True,
+                           input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n', timeout=30)
+        check('"result": {}' in q.stdout, f".mcp.json starts the server from {sub}/")
+finally:
+    p.stdin.close()
+    p.wait(timeout=10)
+    err = p.stderr.read()
+    if err.strip():
+        print("server stderr:\n" + err)
+
+print("mcp: all ok" if not fails else f"mcp: {len(fails)} failed")
+sys.exit(1 if fails else 0)

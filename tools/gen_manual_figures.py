@@ -25,9 +25,9 @@ FONT = "'Barlow Semi Condensed', 'Arial Narrow', Arial, sans-serif"
 BODY, TRAY, KEY_W, KEY_B, KNOB, BTN, LABEL = "#3a3d42", "#26282c", "#d9dadc", "#c9cacd", "#1f2124", "#2e3135", "#e8e8ea"
 WHITE_N = 16
 BLACK_AFTER = [0, 1, 2, 4, 5, 7, 8, 9, 11, 12, 14]          # black key k sits after white key BLACK_AFTER[k]
-SHOTS = {"t01_909.png": "screen-909.png", "t04_303a.png": "screen-303.png", "t10_home.png": "screen-home.png",
-         "t08_break.png": "screen-break.png", "t14_mix_pump.png": "screen-mix.png", "t15_list.png": "screen-list.png",
-         "t19_ask.png": "screen-ask.png", "t02_909_readout.png": "screen-readout.png", "t06_tb3po.png": "screen-tb3po.png",
+SHOTS = {"t04_303a.png": "screen-303.png", "t10_home.png": "screen-home.png",
+         "t14_mix.png": "screen-mix.png", "t15_list.png": "screen-list.png",
+         "t19_ask.png": "screen-ask.png", "t02_303_readout.png": "screen-readout.png", "t06_tb3po.png": "screen-tb3po.png",
          "t12_fx.png": "screen-fx.png", "t17_global.png": "screen-global.png"}
 SONG_SHOTS = {"s04_song_playing.png": "screen-song.png", "s05_motion.png": "screen-motion.png"}   # build/scenarios/song
 
@@ -126,7 +126,7 @@ def panel(screen_png):
         if bot[i][1]:
             s.append(what(x + 27, 330, bot[i][1]))
     s.append(keybed(36, 400, W - 72, h=270))
-    s.append(what(W / 2, 696, "Black keys: drum tracks, break slices, part mutes, mixer channels   ·   "
+    s.append(what(W / 2, 696, "Black keys 1 to 5: the five parts (mutes, mixer)   ·   "
                               "White keys: steps (on HOME, patterns)"))
     s.append("</svg>")
     return "".join(s)
@@ -134,13 +134,13 @@ def panel(screen_png):
 
 def keymap():
     W, H = 1000, 330
-    names909 = ["BD", "SD", "LT", "MT", "HT", "RS", "CP", "CH", "OH", "CR", "RD"]
+    parts = ["303A", "303B", "STAB", "SUB", "PAD"]          # black keys 1-5; with the others: the keyboard's
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" '
-         f'aria-label="The keys in X0X: black keys 1 to 11 are drum tracks or break slices, white keys 1 to 16 are steps">',
+         f'aria-label="The keys in X0X: black keys 1 to 5 are 303A, 303B, STAB, SUB and PAD, white keys 1 to 16 are steps">',
          STYLE, f'<rect x="0" y="0" width="{W}" height="{H}" rx="28" fill="{BODY}"/>',
          keybed(20, 20, W - 40, white_label=lambda i: str(i + 1), black_label=lambda k: str(k + 1),
-                black_sub=lambda k: names909[k], white_sub=lambda i: "step", h=250),
-         f'<text x="40" y="306" class="cap">BLACK KEYS: 909 TRACKS (808, BREAK SLICES, HOME MUTES)   ·   WHITE KEYS: STEPS (HOME: PATTERNS)</text>',
+                black_sub=lambda k: parts[k] if k < len(parts) else "", white_sub=lambda i: "step", h=250),
+         f'<text x="40" y="306" class="cap">BLACK KEYS 1-5: THE PARTS (HOME, SONG: MUTE; MIXER: PICK)   ·   WHITE KEYS: STEPS (HOME: PATTERNS)</text>',
          "</svg>"]
     return "".join(s)
 
@@ -148,7 +148,7 @@ def keymap():
 def main():
     tour = Path(sys.argv[1]) if len(sys.argv) > 1 else SRC / "build" / "scenarios" / "tour"
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "fm1-panel.svg").write_text(panel(tour / "t01_909.png"))
+    (OUT / "fm1-panel.svg").write_text(panel(tour / "t04_303a.png"))
     (OUT / "fm1-keys.svg").write_text(keymap())
     for d, shots in ((tour, SHOTS), (tour.parent / "song", SONG_SHOTS)):
         for src, dst in shots.items():

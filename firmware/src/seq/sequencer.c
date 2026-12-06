@@ -6,10 +6,6 @@
 #define NEVER 0xFFFFFFFFu
 
 static const uint8_t TICKS_PER_STEP[NRATES] = {6, 4, 3, 8};     /* 24 ppqn: 1/16, 1/16T, 1/32, 1/8T */
-static const uint8_t GM_DRUM[NKIT][NDRUM] = {
-    {36, 38, 41, 45, 50, 37, 39, 42, 46, 49, 51},   /* 909: BD SD LT MT HT RS CP CH OH CR RD */
-    {36, 38, 41, 45, 50, 37, 39, 56, 49, 46, 42},   /* 808: BD SD LT MT HT RS CP CB CY OH CH */
-};
 
 void seq_init(seq_t *s, pattern_t *patterns)
 {
@@ -22,10 +18,10 @@ void seq_init(seq_t *s, pattern_t *patterns)
         s->pcue[i] = 0xFF;
     s->bpm = 125.0f;
     s->ext_bpm = 125.0f;
-    s->accent_q7 = 88;                /* a 909 non-accented hit sits ~3 dB under an accent */
     s->send_clock = 1;
     {
-        static const uint8_t CH[NTRACKS] = {9, 10, 1, 2, 3};   /* 909 10, 808 11, 303s 2 / 3, break 4 */
+        /* the parts on channels 2-6; the bar: none */
+        static const uint8_t CH[NTRACKS] = {1, 2, 3, 4, 5, SEQ_CH_OFF};
         for (i = 0; i < NTRACKS; i++)
             s->ch[i] = CH[i];
     }
@@ -55,26 +51,24 @@ uint32_t seq_step_q8(const seq_t *s, int rate)
     return (uint32_t)(q * 256.0f * (float)TICKS_PER_STEP[rate & 3] / 24.0f);
 }
 
-static const dpart_t *dpart(const seq_t *s, int k) { return &s->pat[s->ppat[k]].drum[k]; }
-static int is_drum(int t) { return t < NKIT; }
-static int is_bass(int t) { return t >= TRK_BASS0 && t < TRK_BASS0 + NBASS; }
-static bpart_t *bpart(const seq_t *s, int b) { return &s->pat[s->ppat[TRK_BASS0 + b]].bass[b]; }
+static int is_part(int t) { return t >= TRK_BASS0 && t < TRK_BAR; }
+static bpart_t *bpart(const seq_t *s, int b) { return &s->pat[s->ppat[TRK_BASS0 + b]].part[b]; }
 
 int seq_part_len(const seq_t *s, int t)
 {
-    int n = is_drum(t) ? dpart(s, t)->len : t == TRK_BRK ? 16 : bpart(s, t - TRK_BASS0)->len;
+    int n = t == TRK_BAR ? 16 : bpart(s, t - TRK_BASS0)->len;
     return n < 1 ? 1 : n > NSTEPS ? NSTEPS : n;
 }
 
 static int part_rate(const seq_t *s, int t)
 {
-    return (is_drum(t) ? dpart(s, t)->rate : t == TRK_BRK ? RATE_16 : bpart(s, t - TRK_BASS0)->rate) & 3;
+    return (t == TRK_BAR ? RATE_16 : bpart(s, t - TRK_BASS0)->rate) & 3;
 }
 
 /* swing offset of a step, Q8: odd 16ths / 32nds come late; triplets are never swung */
 static uint32_t swing_q8(const seq_t *s, int rate, uint32_t step_q8)
 {
-    uint32_t sw = s->pat[s->ppat[TRK_DRUM]].swing;   /* the 909 is the bar: its pattern's groove */
+    uint32_t sw = s->pat[s->ppat[TRK_BAR]].swing;    /* the bar's pattern's groove */
     if (rate == RATE_16T || rate == RATE_8T || !sw)
         return 0;
     if (sw > 100u)
@@ -95,7 +89,7 @@ static uint32_t rng_next(uint32_t *r)
 static int next_pos(seq_t *s, int t, int p, int commit)
 {
     seq_track_t *tr = &s->t[t];
-    int len = seq_part_len(s, t), dir = is_bass(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
+    int len = seq_part_len(s, t), dir = is_part(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
     switch (dir & 3) {
     case DIR_REV:
         return (p - 1 + len) % len;
@@ -125,7 +119,7 @@ static int next_pos(seq_t *s, int t, int p, int commit)
 static uint32_t next_swing_delay(seq_t *s, int t, int p, int rate, uint32_t L)
 {
     int odd;
-    switch (is_bass(t) ? bpart(s, t - TRK_BASS0)->dir & 3 : DIR_FWD) {
+    switch (is_part(t) ? bpart(s, t - TRK_BASS0)->dir & 3 : DIR_FWD) {
     case DIR_REV:                                    /* by position, from where it starts: its last step */
         odd = (seq_part_len(s, t) - 1 - next_pos(s, t, p, 0)) & 1;
         break;
@@ -160,26 +154,6 @@ static void bass_release(seq_t *s, int b, const seq_sink_t *o)
     tr->to_off = 0;
 }
 
-static void fire_drum(seq_t *s, int k, int p, const seq_sink_t *o)
-{
-    const dpart_t *d = dpart(s, k);
-    uint32_t bit = 1u << (p & 31);
-    int w = p >> 5;
-    float vel = (d->accent[w] & bit) ? 1.0f : (float)s->accent_q7 / 127.0f;
-    int v;
-    for (v = 0; v < NDRUM; v++) {
-        if (!(d->hit[v][w] & bit) || ((s->mute | s->vmute) & (1u << (k * NDRUM + v))))
-            continue;
-        if (!o->drum(o->ctx, k, v, vel))
-            continue;                                /* its chance said no: no MIDI either */
-        if (s->send_notes && s->ch[k] != SEQ_CH_OFF) {
-            uint8_t mv = (uint8_t)(vel * 127.0f);
-            midi(o, (uint8_t)(0x90 | s->ch[k]), GM_DRUM[k][v], mv);
-            midi(o, (uint8_t)(0x80 | s->ch[k]), GM_DRUM[k][v], 0);
-        }
-    }
-}
-
 static void fire_bass(seq_t *s, int b, int p, uint32_t step_q8, uint32_t carry, const seq_sink_t *o)
 {
     seq_track_t *tr = &s->t[TRK_BASS0 + b];
@@ -187,7 +161,7 @@ static void fire_bass(seq_t *s, int b, int p, uint32_t step_q8, uint32_t carry, 
     const bstep_t *st = &bp->step[p];
     int gate = bstep_gate(st), note, hold, nx;
     uint8_t prev_slide = tr->held_note & 0x80u;     /* bit 7: the step that sounded slides on */
-    if (s->mute & (1u << (MUTE_BASS0 + b)))
+    if (s->mute & seq_part_mask(TRK_BASS0 + b))
         gate = G_REST;
     if (gate == G_REST) {
         bass_release(s, b, o);
@@ -198,13 +172,14 @@ static void fire_bass(seq_t *s, int b, int p, uint32_t step_q8, uint32_t carry, 
     note = note < 0 ? 0 : note > 127 ? 127 : note;
     if (gate == G_NOTE || !tr->sounding) {
         int slide = tr->sounding && prev_slide;
-        o->bass_on(o->ctx, b, note, (st->flags & BS_ACCENT) != 0, slide);
+        int on = o->bass_on(o->ctx, b, note, (st->flags & BS_ACCENT) != 0, slide);
         if (s->send_notes && s->ch[TRK_BASS0 + b] != SEQ_CH_OFF) {
             uint8_t old = s->bass_notes_out[b];
-            midi(o, (uint8_t)(0x90 | s->ch[TRK_BASS0 + b]), (uint8_t)note, (st->flags & BS_ACCENT) ? 127 : 90);
-            if (old && old != note)
+            if (on)
+                midi(o, (uint8_t)(0x90 | s->ch[TRK_BASS0 + b]), (uint8_t)note, (st->flags & BS_ACCENT) ? 127 : 90);
+            if (old && (!on || old != note))
                 midi(o, (uint8_t)(0x80 | s->ch[TRK_BASS0 + b]), old, 0);   /* legato: the new note first */
-            s->bass_notes_out[b] = (uint8_t)note;
+            s->bass_notes_out[b] = (uint8_t)(on ? note : 0);
         }
         tr->sounding = 1;
     }
@@ -228,7 +203,7 @@ static void song_read(seq_t *s, int k, uint8_t *next)
     int p;                                              /* not masked: ~mask reads as a ROM address) */
     for (p = 0; p < NTRACKS; p++) {
         next[p] = b->pat[p] < NPAT ? b->pat[p] : 0;
-        if (b->mute >> p & 1u)
+        if (is_part(p) && b->mute >> p & 1u)
             mute |= seq_part_mask(p);
     }
     s->mute = mute;
@@ -242,7 +217,7 @@ static void song_write(seq_t *s, int k, const uint8_t *next)
     b->mute = 0;
     for (p = 0; p < NTRACKS; p++) {
         b->pat[p] = next[p];
-        if (seq_part_muted(s, p))
+        if (is_part(p) && seq_part_muted(s, p))
             b->mute |= (uint8_t)(1u << p);
     }
     if (s->song->len < k + 1)
@@ -252,7 +227,7 @@ static void song_write(seq_t *s, int k, const uint8_t *next)
 static int song_plays(const seq_t *s) { return s->song_on && s->song && (s->song_rec || s->song->len); }
 int seq_song_playing(const seq_t *s) { return song_plays(s) && !s->song_rec; }
 
-/* the bar's end (the 909 wrapping), or the start: cues, the chain or the song decide each
+/* the bar's end (TRK_BAR wrapping), or the start: cues, the chain or the song decide each
  * part's next pattern. Returns the parts whose pattern changed (bit t). */
 static uint32_t bar_end(seq_t *s, int start)
 {
@@ -284,7 +259,7 @@ static uint32_t bar_end(seq_t *s, int start)
             }
         if (!cued && !start && s->chain_a != s->chain_b) {
             int a = s->chain_a < s->chain_b ? s->chain_a : s->chain_b;
-            int b = s->chain_a < s->chain_b ? s->chain_b : s->chain_a, c = s->ppat[TRK_DRUM];
+            int b = s->chain_a < s->chain_b ? s->chain_b : s->chain_a, c = s->ppat[TRK_BAR];
             c = (c < a || c >= b) ? a : c + 1;
             for (t = 0; t < NTRACKS; t++)
                 next[t] = (uint8_t)c;
@@ -318,7 +293,7 @@ static void auto_mutate(seq_t *s, int b)
         tb3po_mutate(bp, &s->mut_rng[b]);
 }
 
-/* fire track t's next step now; returns the parts whose pattern changed (the 909 wrapping) */
+/* fire track t's next step now; returns the tracks whose pattern changed (the bar wrapping) */
 static uint32_t fire_step(seq_t *s, int t, const seq_sink_t *o)
 {
     seq_track_t *tr = &s->t[t];
@@ -326,38 +301,29 @@ static uint32_t fire_step(seq_t *s, int t, const seq_sink_t *o)
     uint32_t changed = 0;
     uint32_t L = seq_step_q8(s, rate);
     uint32_t carry = tr->to_next < 256u ? tr->to_next : 0;   /* the step was due this far into the sample: keep it */
-    int bass = is_bass(t);
+    int part = is_part(t);
     if (!tr->started) {
-        p = (bass && bpart(s, t - TRK_BASS0)->dir == DIR_REV) ? seq_part_len(s, t) - 1 : 0;
+        p = (part && bpart(s, t - TRK_BASS0)->dir == DIR_REV) ? seq_part_len(s, t) - 1 : 0;
         tr->started = 1;
         tr->odd = 0;
         wrapped = 0;
     } else {
         tr->odd ^= 1u;
         p = next_pos(s, t, tr->pos, 1);
-        wrapped = !bass ? p == 0 : p == 0 || (bpart(s, t - TRK_BASS0)->dir == DIR_REV && p == seq_part_len(s, t) - 1);
+        wrapped = !part ? p == 0 : p == 0 || (bpart(s, t - TRK_BASS0)->dir == DIR_REV && p == seq_part_len(s, t) - 1);
     }
-    if (wrapped && t == TRK_DRUM && (changed = bar_end(s, 0)) != 0) {
-        rate = part_rate(s, t);                       /* the 909's new pattern */
-        L = seq_step_q8(s, rate);
-        p = 0;
-    }
-    if (wrapped && bass)
+    if (wrapped && t == TRK_BAR)
+        changed = bar_end(s, 0);
+    if (wrapped && part)
         auto_mutate(s, t - TRK_BASS0);
-    if (wrapped && (t == TRK_BRK || is_drum(t)))   /* (the 303s count theirs in auto_mutate) */
+    if (wrapped && !part)                           /* (the 303s count theirs in auto_mutate) */
         tr->bars++;
-    if (changed & 1u)                                /* the 909's new pattern: its passes from 1 again, as */
-        tr->bars = 0;                                /* restart() does for the others (probability cycles) */
+    if (changed & 1u << TRK_BAR)                     /* the bar's new pattern: its passes from 1 again, as */
+        tr->bars = 0;                                /* restart() does for the parts (probability cycles) */
     tr->pos = (uint8_t)p;
-    if (o->step)                                     /* first: the step's motion and p-locks, which the hit */
-        o->step(o->ctx, t, p);                       /* below must hear (a drum takes its tune as it fires) */
-    if (is_drum(t))
-        fire_drum(s, t, p, o);
-    else if (t == TRK_BRK) {
-        if (o->brk)
-            o->brk(o->ctx, p, tr->bars, (float)L / 256.0f,
-                   (s->pat[s->ppat[TRK_BRK]].brk.steps >> p & 1u) && !(s->mute & (1u << MUTE_BRK)));
-    } else
+    if (o->step)                                     /* first: the step's motion and p-locks, which the note */
+        o->step(o->ctx, t, p);                       /* below must hear (a note takes its cutoff as it fires) */
+    if (part)
         fire_bass(s, t - TRK_BASS0, p, L, carry, o);
     if (s->ext) {
         tr->to_next = NEVER;                         /* the clock arms the next one */
@@ -375,16 +341,16 @@ static uint32_t fire_step(seq_t *s, int t, const seq_sink_t *o)
     return changed;
 }
 
-static void restart(seq_t *s, uint32_t parts)  /* parts whose pattern switched: from step 1 (not the 909's) */
+static void restart(seq_t *s, uint32_t parts)  /* parts whose pattern switched: from step 1 (not the bar) */
 {
     int t;
-    for (t = 1; t < NTRACKS; t++) {
+    for (t = 0; t < TRK_BAR; t++) {
         if (!(parts >> t & 1u))
             continue;
         s->t[t].started = 0;
         s->t[t].to_next = 0;                         /* at once, on the clock too: this tick is their step 1 (a */
         s->t[t].swing_delay = 0;                     /* NEVER here cancelled the step the tick had armed, and they */
-        s->t[t].ext_ticks = 0;                       /* played a tick after the 909 from then on: fm1-x0x#26) */
+        s->t[t].ext_ticks = 0;                       /* played a tick after the bar from then on: fm1-x0x#26) */
         s->t[t].bars = 0;
         s->t[t].pp_dir = 1;
     }
@@ -420,7 +386,7 @@ static void do_start(seq_t *s, int from_top, const seq_sink_t *o)
 static int prev_pos(seq_t *s, int t, int p)
 {
     seq_track_t *tr = &s->t[t];
-    int len = seq_part_len(s, t), dir = is_bass(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
+    int len = seq_part_len(s, t), dir = is_part(t) ? bpart(s, t - TRK_BASS0)->dir : DIR_FWD, n;
     if (p >= len)
         p = len - 1;
     switch (dir & 3) {
@@ -442,38 +408,38 @@ static int prev_pos(seq_t *s, int t, int p)
     }
 }
 
-/* a tap: the nearest quarter of the 909's, now. Tapped in a quarter's first half (late), every part
- * goes back as much time as the 909 is into it (in its own steps); in its second half (early), on
+/* a tap: the nearest quarter of the bar's, now. Tapped in a quarter's first half (late), every part
+ * goes back as much time as the bar is into it (in its own steps); in its second half (early), on
  * to the next one, the steps between left out. The step there fires at once. Back at its first step
- * a part starts again (not a wrap: no bar end, no cue, no pass counted twice); on, the 909 wraps
+ * a part starts again (not a wrap: no bar end, no cue, no pass counted twice); on, the bar wraps
  * as it would have, cues and the song with it. The 303s let go first: the quarter's note plays fresh.
  * The tap is the step's grid slot (swing_delay 0, see Swing), so the parts keep their grid from it. */
 static void do_sync(seq_t *s, const seq_sink_t *o)
 {
-    seq_track_t *d = &s->t[TRK_DRUM];
-    int t, q = 24 / TICKS_PER_STEP[part_rate(s, TRK_DRUM)], ql, on, dp;
+    seq_track_t *d = &s->t[TRK_BAR];
+    int t, q = 24 / TICKS_PER_STEP[part_rate(s, TRK_BAR)], ql, on, dp;
     float in, e;
     if (!d->started || !d->step_len)
         return;
-    dp = d->pos < seq_part_len(s, TRK_DRUM) ? d->pos : seq_part_len(s, TRK_DRUM) - 1;
-    ql = seq_part_len(s, TRK_DRUM) - (dp - dp % q);   /* the quarter's steps: fewer in a short bar's last */
+    dp = d->pos < seq_part_len(s, TRK_BAR) ? d->pos : seq_part_len(s, TRK_BAR) - 1;
+    ql = seq_part_len(s, TRK_BAR) - (dp - dp % q);   /* the quarter's steps: fewer in a short bar's last */
     ql = ql < q ? ql : q;
     in = (float)(d->step_len - (d->to_next < d->step_len ? d->to_next : d->step_len)) / (float)d->step_len;
-    e = (float)(dp % q) + (in < 0.999f ? in : 0.999f);   /* 909 steps into the quarter */
+    e = (float)(dp % q) + (in < 0.999f ? in : 0.999f);   /* bar steps into the quarter */
     on = e * 2.0f >= (float)ql;
     for (t = 0; t < NTRACKS; t++) {
         seq_track_t *tr = &s->t[t];
         int len = seq_part_len(s, t), p = tr->pos < len ? tr->pos : len - 1;
         int qt = 24 / TICKS_PER_STEP[part_rate(s, t)], j = (int)(e * (float)qt / (float)q);
-        int first = is_bass(t) && (bpart(s, t - TRK_BASS0)->dir & 3) == DIR_REV ? len - 1 : 0;
+        int first = is_part(t) && (bpart(s, t - TRK_BASS0)->dir & 3) == DIR_REV ? len - 1 : 0;
         if (!tr->started)                            /* (it starts by itself) */
             continue;
-        if (is_bass(t))
+        if (is_part(t))
             bass_release(s, t - TRK_BASS0, o);
         if (on) {                                    /* on to the next quarter: the steps before it unplayed */
             for (j = (int)((float)(ql * qt) / (float)q + 0.5f) - j; --j > 0;) {
-                if (t == TRK_DRUM && next_pos(s, t, p, 0) == 0)
-                    break;                           /* a 909 shorter than its last quarter: its bar ends now */
+                if (t == TRK_BAR && next_pos(s, t, p, 0) == 0)
+                    break;                           /* the bar's last step: it ends now */
                 p = next_pos(s, t, p, 1);
             }
             tr->pos = (uint8_t)p;
@@ -497,10 +463,8 @@ static void do_stop(seq_t *s, const seq_sink_t *o)
 {
     int b, t;
     s->playing = 0;
-    for (b = 0; b < NBASS; b++)
+    for (b = 0; b < NPARTS; b++)
         bass_release(s, b, o);
-    if (o->brk_stop)
-        o->brk_stop(o->ctx);
     for (t = 0; t < NTRACKS; t++)
         s->t[t].to_next = NEVER;
     if (!s->ext && s->send_clock)
@@ -629,11 +593,11 @@ void seq_advance(seq_t *s, uint32_t k, const seq_sink_t *o)
     }
     if (!s->ext && s->send_clock)
         s->clk_to_next = s->clk_to_next > dq ? s->clk_to_next - dq : 0;
-    /* fire what is due; the drum part first, since its wrap may switch the pattern */
+    /* fire what is due; the bar first, since its wrap may switch the patterns */
     for (guard = 0; guard < 8; guard++) {
-        int fired = 0;
-        for (t = 0; t < NTRACKS; t++) {
-            seq_track_t *tr = &s->t[t];
+        int fired = 0, i;
+        for (i = 0; i < NTRACKS; i++) {
+            seq_track_t *tr = &s->t[t = i ? i - 1 : TRK_BAR];
             if (tr->to_off && tr->to_off < 256u) {    /* gate falls (before a new step at the same time) */
                 bass_release(s, t - TRK_BASS0, o);
                 fired = 1;

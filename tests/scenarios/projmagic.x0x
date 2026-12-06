@@ -1,0 +1,53 @@
+# A saved project whose settings don't carry PROJ_MAGIC is another format's: nothing of it loads, and the
+# defaults stand. The next save is a project of this format again.
+wait 300
+tapkey w0
+tapkey w4
+press HOME
+turn SELECT -5
+release HOME
+param 3 0 8 99
+expect tempo 120
+expect gate0.4 1
+magic 12345678
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect tempo 125
+expect gate0.0 0
+expect gate0.4 0
+expect sound3.0.8 20
+# edited and saved: it loads
+tapkey w2
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect gate0.2 1
+expect gate0.4 0
+# settings that are damaged (not another format's): the sound and the patterns still load, the settings at
+# their defaults
+press HOME
+turn SELECT -5
+release HOME
+expect tempo 120
+tapkey w5
+param 3 0 8 99
+tap SAVE
+wait 1500
+setcut
+reboot
+wait 300
+expect tempo 125
+expect gate0.5 1
+expect gate0.2 1
+expect sound3.0.8 99
+# and the next save keeps them
+tapkey w7
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect gate0.5 1
+expect gate0.7 1

@@ -1,19 +1,19 @@
-# Knob acceleration: a few clicks are exact at any speed, a quick spin sweeps. 909 BD Tune (0..127) starts at 34.
+# Knob acceleration: a few clicks are exact at any speed, a quick spin sweeps. 303 A Cutoff (0..127) starts at 48.
 wait 300
-expect sound0.0.0 34
+expect sound0.0.0 48
 # slow, 80 ms a detent: one step each
 turn K1 5 80
-expect sound0.0.0 39
+expect sound0.0.0 53
 # quick, 10 ms a detent: the first three one each, then 8 each, so ten detents sweep most of the range
 turn K1 10 10
-expect sound0.0.0 98
+expect sound0.0.0 112
 # three quick clicks (30 ms apart): one each, no acceleration
 wait 500
 turn K1 -3 30
-expect sound0.0.0 95
+expect sound0.0.0 109
 # a quick full sweep down, then fine steps back up
 wait 500
-turn K1 -16 10
+turn K1 -18 10
 expect sound0.0.0 0
 wait 500
 turn K1 2 100

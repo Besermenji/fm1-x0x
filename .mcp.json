@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "x0x": {
+      "command": "sh",
+      "args": ["-c", "exec python3 \"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/tools/x0x_mcp.py\""],
+      "env": {"PYTHON": "${X0X_PYTHON:-python3}"}
+    }
+  }
+}

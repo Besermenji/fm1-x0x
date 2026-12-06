@@ -13,6 +13,7 @@
  * (pot ranges) and src/dsp/drive.h (Soft / RAT). */
 #include "bass303.h"
 #include "fastmath.h"
+#include "teebee.h"
 
 #define FSO (BASS303_SR * (float)BASS303_OS)    /* oversampled rate */
 
@@ -246,120 +247,6 @@ static float drv_out_gain(const bass303_t *b) { return b->vol_g * (1.0f / DRV_RE
 
 /* Return whether the drive is on (a type, and Drive above 0). */
 static int drive_on(const bass303_t *b) { return b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0; }
-
-/* The migration of a project saved before the drive was rescaled (project.c, sound revision 7):
- * the new Drive and Volume that sound as an old setting did.
- *
- * Soft: the same level into its shaper, to the nearest Drive value, so its output is the old one
- * times the makeup, which the Volume takes back out. Past the new range's top (old Volume above
- * about 106, with Drive high) the new maximum saturates less than the old setting did; the Volume
- * still matches the level, to within about 1 dB. (tools/fit_drive_migration.py --check measures
- * both types.)
- *
- * RAT: drive.h's dist sets the op-amp's tone as well as its gain, so no rule in its gain matches
- * the sound. tools/fit_drive_migration.py measures it instead: for each old (Volume, Drive), the
- * new Drive closest in spectral shape and the Volume that matches its loudness, at a grid of
- * nodes (Volume every 8; Drive denser low down, where the old gain rose fastest), interpolated
- * between them. The Drive table is monotone, so a lane sweeping either pot moves it one way, and
- * smooth: where the old knob hardly changed the sound, nor does the mapping. */
-/* tools/fit_drive_migration.py, from here to the end of rat_mig_volume */
-#define RAT_MIG_NV 17
-#define RAT_MIG_ND 20
-static const uint8_t rat_mig_vn[RAT_MIG_NV] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127};
-static const uint8_t rat_mig_dn[RAT_MIG_ND] = {1, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127};
-static const uint8_t rat_mig_drive[RAT_MIG_NV][RAT_MIG_ND] = {
-    { 45,  45,  45,  45,  45,  46,  50,  58,  77,  85,  94, 103, 109, 114, 118, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  45,  45,  46,  50,  58,  77,  85,  94, 103, 109, 114, 118, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  45,  45,  46,  51,  59,  77,  85,  95, 104, 110, 114, 118, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  45,  45,  47,  53,  63,  77,  85,  95, 105, 111, 115, 119, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  45,  45,  48,  56,  69,  78,  86,  96, 106, 112, 116, 119, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  45,  48,  52,  62,  74,  83,  92, 100, 107, 112, 116, 119, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  45,  49,  55,  69,  80,  89,  97, 103, 109, 113, 116, 119, 121, 123, 124, 125, 126},
-    { 45,  45,  45,  49,  55,  62,  76,  86,  94, 101, 106, 111, 114, 117, 119, 121, 123, 124, 125, 126},
-    { 47,  47,  47,  55,  63,  70,  82,  91,  98, 104, 108, 112, 115, 117, 119, 121, 123, 124, 125, 126},
-    { 50,  50,  52,  63,  71,  78,  88,  95, 101, 106, 110, 113, 116, 118, 120, 122, 123, 124, 125, 126},
-    { 54,  54,  59,  70,  78,  84,  93,  99, 104, 108, 111, 114, 116, 118, 120, 122, 123, 124, 125, 126},
-    { 60,  60,  67,  77,  84,  89,  96, 102, 106, 109, 112, 115, 117, 119, 121, 122, 123, 124, 125, 126},
-    { 66,  67,  74,  83,  88,  93,  99, 103, 107, 110, 113, 115, 117, 119, 121, 122, 123, 124, 125, 126},
-    { 72,  74,  80,  87,  92,  96, 101, 105, 108, 111, 113, 115, 117, 119, 121, 122, 123, 124, 125, 126},
-    { 78,  80,  85,  91,  95,  98, 102, 105, 108, 111, 113, 115, 117, 119, 121, 122, 123, 124, 125, 126},
-    { 83,  85,  89,  94,  97,  99, 103, 106, 109, 111, 113, 115, 117, 119, 121, 122, 123, 124, 125, 126},
-    { 86,  87,  91,  95,  98, 100, 103, 106, 109, 111, 113, 115, 117, 119, 121, 122, 123, 124, 125, 126},
-};
-static const uint8_t rat_mig_volume[RAT_MIG_NV][RAT_MIG_ND] = {
-    { 12,  23,  35,  47,  53,  58,  64,  67,  68,  69,  70,  71,  72,  73,  74,  75,  76,  77,  78,  79},
-    { 20,  31,  43,  55,  61,  65,  71,  74,  75,  76,  77,  78,  79,  80,  81,  82,  83,  84,  85,  85},
-    { 28,  39,  51,  62,  68,  72,  78,  81,  81,  82,  83,  84,  85,  86,  87,  88,  88,  89,  90,  91},
-    { 36,  47,  58,  69,  75,  79,  84,  86,  87,  88,  88,  89,  90,  91,  92,  93,  93,  94,  95,  96},
-    { 44,  55,  66,  76,  81,  85,  89,  90,  91,  92,  93,  93,  94,  95,  96,  97,  98,  98,  99, 100},
-    { 51,  62,  73,  82,  87,  90,  93,  94,  95,  96,  97,  97,  98,  99, 100, 100, 101, 102, 102, 103},
-    { 59,  69,  79,  87,  91,  94,  96,  97,  98,  99, 100, 101, 101, 102, 103, 103, 104, 105, 105, 105},
-    { 66,  76,  85,  92,  95,  97,  99, 100, 101, 102, 103, 103, 104, 105, 105, 106, 106, 107, 107, 107},
-    { 73,  82,  90,  95,  98,  99, 101, 103, 104, 104, 105, 106, 106, 107, 107, 108, 108, 108, 108, 109},
-    { 79,  87,  94,  98, 100, 102, 104, 105, 106, 107, 107, 108, 108, 108, 109, 109, 109, 109, 109, 110},
-    { 85,  92,  97, 101, 103, 104, 106, 107, 108, 108, 108, 109, 109, 109, 109, 110, 110, 110, 110, 110},
-    { 90,  95,  99, 103, 105, 106, 107, 108, 109, 109, 109, 109, 110, 110, 110, 110, 110, 110, 110, 111},
-    { 93,  98, 101, 105, 106, 107, 108, 109, 109, 109, 110, 110, 110, 110, 110, 110, 110, 111, 111, 111},
-    { 96, 100, 104, 106, 107, 108, 109, 109, 110, 110, 110, 110, 110, 110, 110, 110, 111, 111, 111, 111},
-    { 99, 102, 105, 107, 108, 109, 110, 110, 110, 110, 110, 110, 110, 110, 110, 111, 111, 111, 111, 111},
-    {102, 105, 107, 108, 109, 109, 110, 110, 110, 110, 110, 110, 110, 110, 111, 111, 111, 111, 111, 111},
-    {103, 106, 108, 109, 109, 110, 110, 110, 110, 110, 110, 110, 110, 110, 111, 111, 111, 111, 111, 111},
-};
-
-/* Return the index of the node at or below x (the last but one at most), and in *off and *w how far
- * x is from it and the distance to the next node. */
-static int mig_node(const uint8_t *nodes, int n, int x, int *off, int *w)
-{
-    int i = 0;
-    while (i < n - 2 && x >= nodes[i + 1])
-        i++;
-    *off = x - nodes[i];
-    *w = nodes[i + 1] - nodes[i];
-    return i;
-}
-
-/* Return table t at old (Volume, Drive), interpolated between its nodes and rounded to the nearest
- * whole value. In integers, so that a table monotone in either pot interpolates monotone: in floats
- * a value on a half can round up at one setting and down at the next. */
-static int mig_lookup(const uint8_t t[RAT_MIG_NV][RAT_MIG_ND], int volume, int drive)
-{
-    int fv, wv, fd, wd;
-    int a = mig_node(rat_mig_vn, RAT_MIG_NV, volume, &fv, &wv);
-    int b = mig_node(rat_mig_dn, RAT_MIG_ND, drive, &fd, &wd);
-    int x = (t[a][b] * (wd - fd) + t[a][b + 1] * fd) * (wv - fv)
-            + (t[a + 1][b] * (wd - fd) + t[a + 1][b + 1] * fd) * fv;      /* the value x (wv wd) */
-    return (2 * x + wv * wd) / (2 * wv * wd);
-}
-
-void bass303_pre_rescale(int type, int volume, int drive, int *new_drive, int *new_volume)
-{
-    const float DB = 6.02059991f;                              /* 20 log10(2): dB from log2 */
-    const float OLD_SOFT_DB = 24.0f;                           /* drive.h's Soft: 24 n dB, at the Volume's level */
-    float vdb = vol_db(volume), want, over, mk, r;
-    int p;
-    *new_drive = drive;
-    *new_volume = volume;
-    if (drive <= 0 || type == BASS303_DRV_OFF)                 /* 0: a bypass, then and now */
-        return;
-    if (type == BASS303_DRV_RAT) {
-        *new_drive = mig_lookup(rat_mig_drive, volume, drive);
-        *new_volume = mig_lookup(rat_mig_volume, volume, drive);
-        return;
-    }
-    /* Soft: the gain the old shaper had, as one at the drive's level now (DRV_REF), and the Drive
-     * that gives it: soft_db's inverse, then whichever neighbouring value is nearer in dB */
-    want = OLD_SOFT_DB * (float)drive * (1.0f / 127.0f) + vdb - DB * c_log2f(DRV_REF);
-    r = fm_clampf((want - soft_db(0)) / (soft_db(127) - soft_db(0)), 1e-6f, 1.0f);
-    p = (int)fm_clampf(127.0f * c_exp2f(1.33333333f * c_log2f(r)), 1.0f, 127.0f);
-    if (p < 127 && soft_db(p + 1) - want < want - soft_db(p))
-        p++;
-    /* past the new range's top the shaper is hit less hard than it was; deep in saturation its
-     * output goes as 1 / its input gain, so the old one was quieter by the gain the new one lacks */
-    over = fm_maxf(want - soft_db(127), 0.0f);
-    mk = DB * c_log2f(makeup_soft[p]) + DRV_RISE * (float)p * (1.0f / 127.0f);
-    *new_drive = p;
-    *new_volume = (int)fm_clampf((vdb - mk - over + 60.0f) * (127.0f / 60.0f) + 0.5f, 0.0f, 127.0f);
-}
 
 /* RAT op-amp: drive.h rat::State::update_op_amp_coeffs + the correction one-pole cutoff */
 static void rat_coeffs(bass303_t *b)
@@ -673,22 +560,6 @@ void bass303_set_lite(bass303_t *b, int on) { b->lite = on != 0; }
 void bass303_all_off(bass303_t *b) { b->gate = 0; }
 
 /* ---- render ---------------------------------------------------------------------------- */
-
-/* polyBLEP residual for a unit (2-high) step at phase 0, t in [0, 1), dt = increment. The
- * divides happen only on the two samples per period next to the step. */
-static inline float blep(float t, float dt)
-{
-    float x;
-    if (t < dt) {
-        x = t / dt;
-        return x + x - x * x - 1.0f;
-    }
-    if (t > 1.0f - dt) {
-        x = (t - 1.0f) / dt;
-        return x * x + x + x + 1.0f;
-    }
-    return 0.0f;
-}
 
 #if BASS303_OS == 4                     /* (at 2x run_decim runs the sections in its own loop) */
 static inline float hb(bass303_ap_t *s, float a, float x)
@@ -1069,13 +940,7 @@ static BASS303_PASS void run_control(bass303_t *b, bass303_cs_t *cs, float *ab, 
         n_a = b->amp_y + amp_boost * b->env_y;
         fc = cutoff * fm_exp2f(scaler * (b->rc1_y - offset) + acc * b->rc2_y);   /* n1 = n2 = 1 */
         fc = fm_clampf(fc, 200.0f, 20000.0f);
-        /* TeeBeeFilter::calculateCoefficientsApprox4, TB_303 branch only (the a1 polynomial
-         * it computes first is overwritten there, so it is skipped) */
-        fx = fc * (0.707106781f / fso);
-        n_b0 = (0.00045522346f + 6.1922189f * fx) / (1.0f + 12.358354f * fx + 4.4156345f * (fx * fx));
-        n_k = fx * (fx * (fx * (fx * (fx * (fx + 7198.6997f) - 5837.7917f) - 476.47308f) + 614.95611f) + 213.87126f) + 16.998792f;
-        n_g2 = 2.0f * ((n_k * (1.0f / 17.0f) - 1.0f) * r + 1.0f) * (1.0f + r);
-        n_k *= r;
+        TB_COEFFS(fc, fso, r, fx, n_b0, n_k, n_g2);            /* (teebee.h) */
         if (b->snap) {                                         /* first chunk after init / idle */
             inc = n_inc; f_b0 = n_b0; k = n_k; g2 = n_g2; a = n_a;
             d_inc = d_b0 = d_k = d_g2 = d_a = 0.0f;
@@ -1174,17 +1039,8 @@ static inline __attribute__((always_inline)) void ladder_samples(bass303_t *b, c
     int i, q;
     for (i = 0; i < n; i++) {
         const float f_b0 = cs[i].f_b0, k = cs[i].k, g2 = cs[i].g2;
-        for (q = 0; q < nos; q++) {
-            float t = k * y4;                                   /* feedback through the highpass */
-            fby = fb_b0 * (t - fbx) + fb_a1 * fby;
-            fbx = t;
-            t = *x - fby;
-            y1 += 2.0f * f_b0 * (t - y1 + y2);
-            y2 += f_b0 * (y1 - 2.0f * y2 + y3);
-            y3 += f_b0 * (y2 - 2.0f * y3 + y4);
-            y4 += f_b0 * (y3 - 2.0f * y4);
-            *x++ = g2 * y4;
-        }
+        for (q = 0; q < nos; q++)
+            TB_LADDER_STEP(*x, *x++);                           /* (teebee.h) */
     }
     b->f_y1 = y1;
     b->f_y2 = y2;

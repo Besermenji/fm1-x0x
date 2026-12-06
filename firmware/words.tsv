@@ -2,25 +2,9 @@
 # word left out. tools/gen_words.py makes web/words/<id>.json (published with the site) and the link the
 # FM-1 sends. Change a line and a new file is made: keep the old ones (devices in the wild point at them).
 # url: https://charlesvestal.github.io/fm1-x0x/words/
-BD	bass drum
-SD	snare
-LT	low tom
-MT	mid tom
-HT	high tom
-RS	rimshot
-CP	clap
-CH	closed hat
-OH	open hat
-CR	crash
-RD	ride
-CB	cowbell
-CY	cymbal
-909	nine oh nine
-808	eight oh eight
 303A	three oh three A
 303B	three oh three B
 303	three oh three
-BRK	break
 TB-3PO	T B three P O
 P#-#	patterns # to #
 P#	pattern #
@@ -45,14 +29,11 @@ ENVMOD	envelope mod
 RELEAS	release
 DENS	density
 OCTS	octaves
-CMPLX	complexity
 RV	reverb
 DL	delay
 BFZ	fuzz
 PDIST	crunch
 Sqr	square
-909 GR	nine oh nine groove
-909 FL	nine oh nine fill
 DOR	dorian
 PHRY	phrygian
 HARM	harmonic minor
@@ -61,7 +42,6 @@ PING-PONG	ping-pong
 PING	ping-pong
 CHN	chain
 SEL	S E L
-RETRIG	retrigger
 X0X	X zero X
 PAN C	pan center
 PAN L#	pan left #

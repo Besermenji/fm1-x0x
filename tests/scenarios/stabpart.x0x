@@ -1,0 +1,39 @@
+# The STAB's saved voice: SHAPE survives a save; a voice saved by another engine (its tag, T_SYN param 15, not
+# the STAB's) loads the STAB's defaults instead of those numbers. And its sound page.
+wait 300
+turn ALGO 2
+expect part 2
+tap EDIT
+# EDIT again: page CHORD, KNOB 1 is SHAPE (0 Min .. 4 Phryg), m7 (1) from the factory
+expect sound4.2.4 1
+turn K1 2
+expect sound4.2.4 3
+expect sound4.2.15 1
+shot sp_chord.png
+wait 1500
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.2.4 3
+expect sound4.2.15 1
+# a p-lock / motion lane on the STAB's SHAPE: kept while the voice is the STAB's
+lane 4 2 4 0 2
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect lanes 1
+# another engine's voice in the save: its tag is not the STAB's, so its numbers and its lanes go
+param 4 2 15 0
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.2.4 1
+expect sound4.2.0 64
+expect sound4.2.7 110
+expect sound4.2.15 1
+expect lanes 0
+# the other settings stay
+expect sound2.2.1 30

@@ -1,0 +1,56 @@
+# When only the sound or the patterns do not load, the settings and the PC map are kept: the stream under
+# another DATA_FORMAT (as after a firmware that changed its layout), and a damaged sound on its own.
+wait 300
+tapkey w0
+tapkey w4
+press HOME
+turn SELECT -5
+release HOME
+param 3 0 8 99
+expect tempo 120
+# CLOCK OUT off, 303 A on channel 5, PC IN CH 10, PC 112 -> P2
+tap GLO
+turn ALGO -1
+expect clkoutset 1
+turn SELECT 2
+turn ALGO 3
+turn SELECT 7
+turn ALGO 10
+expect pcch 10
+midi C9 70 00
+wait 100
+turn SELECT 2
+spin ALGO 2
+expect pcmap112 2
+tap HOME
+tap SAVE
+wait 1500
+expect clkoutset 0
+expect midichset 5
+# a damaged sound: the sound alone is at its defaults
+soundcut
+reboot
+wait 300
+expect sound3.0.8 20
+expect gate0.4 1
+expect tempo 120
+expect clkoutset 0
+expect midichset 5
+expect pcch 10
+expect pcmap112 2
+# saved again, then another DATA_FORMAT: the sound and the patterns are at their defaults
+param 3 0 8 99
+tap SAVE
+wait 1500
+dataformat 1
+reboot
+wait 300
+expect sound3.0.8 20
+expect gate0.0 0
+expect gate0.4 0
+expect tempo 120
+expect clkoutset 0
+expect midichset 5
+expect pcch 10
+expect pcmap112 2
+expect pcmapped 1

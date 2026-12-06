@@ -201,10 +201,19 @@ static void fill(uint8_t *p, uint32_t n, uint32_t seed)
     for (uint32_t i = 0; i < n; i++)
         p[i] = (uint8_t)((i * 31u + seed * 7u) ^ (i >> 5));
 }
+static void fill_obj(uint8_t *p, uint32_t obj, uint32_t n, uint32_t seed)
+{
+    fill(p, n, seed);
+    if (n >= 8) {                                 /* its head as project.c writes it, for the tool */
+        bu_wr32(p, obj == OBJ_SET ? 1u : 2u);     /* x0x.h SET_FORMAT, DATA_FORMAT */
+        if (obj == OBJ_SET)
+            bu_wr32(p + 4, 0x50305832u);          /* PROJ_MAGIC */
+    }
+}
 static void save(uint32_t obj, uint32_t n, uint32_t seed)
 {
     static uint8_t b[ST_PAYLOAD_MAX];
-    fill(b, n, seed);
+    fill_obj(b, obj, n, seed);
     if (st_save(obj, b, n))
         printf("save failed\n");
 }
@@ -451,7 +460,7 @@ int main(int argc, char **argv)
     save(OBJ_SONG, 50, 9);
     {
         uint8_t b[64];
-        fill(b, 50, 9);
+        fill_obj(b, OBJ_SONG, 50, 9);
         check("... saving after it works (the next seq)", st_load(OBJ_SONG, now.d[0], 64) == 50 &&
                                                          !memcmp(now.d[0], b, 50));
     }

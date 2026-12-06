@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Send reverb (ROOM, X0X's own), synced delay and master stage. The delay and the master are a port
  * of 9W9's er99_dly_tick, master distortion and master_glue (GPL-3.0). See fxbus.h. */
+#define X0X_DSP_TABLES_DEFINE               /* the shared lookup tables live here (x0x_dsp_tables.h) */
 #include "fxbus.h"
 
 static void fx_room_coeffs(fxbus_t *f);
@@ -73,7 +74,7 @@ static void fx_retime(fxbus_t *f)
     if (i > 12) i = 12;
     const float bpm = f->bpm > 20.0f ? f->bpm : 120.0f;
     float ms = fx_beats[i] * 60000.0f / bpm;
-    const float max_ms = (float)(f->dlen - 256) / D9_SR * 1000.0f;
+    const float max_ms = (float)(f->dlen - 256) / DSP_SR * 1000.0f;
     while (ms > max_ms)                 /* longer than the line (1/2. under 90 BPM): half of it, */
         ms *= 0.5f;                     /* which is still on the beat; cutting it short is not */
     f->dl_time_ms = ms;
@@ -113,20 +114,20 @@ static void fx_apply(fxbus_t *f, int i, float v)
     case FX_COMP: f->comp = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); fx_comp_prep(f); break;
     case FX_RV_DECAY:
     case FX_RV_TONE: fx_room_coeffs(f); break;   /* from the pots (fx_room_coeffs) */
-    case FX_RV_HPF: d9_biquad_set(&f->rv_hp, D9_HP, v, 0.7071f); break;
+    case FX_RV_HPF: dsp_biquad_set(&f->rv_hp, DSP_HP, v, 0.7071f); break;
     case FX_RV_LEVEL: f->rv_level = v; break;
     case FX_DL_TIME: f->dl_div = (int32_t)v; fx_retime(f); break;
     case FX_DL_FDBK: f->dl_fdbk = v; break;
     case FX_DL_TONE: f->dl_tone = v; break;
     case FX_DL_LEVEL: f->dl_level = v; break;
-    case FX_DL_HPF: d9_biquad_set(&f->dl_hp, D9_HP, v, 0.7071f); break;
+    case FX_DL_HPF: dsp_biquad_set(&f->dl_hp, DSP_HP, v, 0.7071f); break;
     case FX_DL_TYPE: f->dl_type = (int32_t)v; break;
     case FX_DL_WEAR: f->wear = v; break;
     case FX_DL_WIDTH: fx_dl_width(f, v); break;
     default: break;
     }
     if (i == FX_DIST || i == FX_DRIVE)
-        d9_shape_prep(&f->shape, f->drive, f->dist_mode - 1);
+        dsp_shape_prep(&f->shape, f->drive, f->dist_mode - 1);
 }
 
 void fxbus_set(fxbus_t *f, int i, int value)
@@ -166,15 +167,15 @@ void fxbus_init(fxbus_t *f, int16_t *dly_buf, int dly_len)
     f->dlen = dly_len;
 
     f->rv_level = 0.8f;
-    d9_biquad_set(&f->rv_hp, D9_HP, 150.0f, 0.7071f);
+    dsp_biquad_set(&f->rv_hp, DSP_HP, 150.0f, 0.7071f);
     fx_room_reset(f);
 
     f->dl_div = 7;
     f->bpm = 120.0f;
     f->dl_fdbk = 0.35f; f->dl_tone = 0.4f; f->dl_level = 0.8f;
     fx_retime(f);
-    f->dcur = f->dl_time_ms * 0.001f * D9_SR;
-    d9_biquad_set(&f->dl_hp, D9_HP, 150.0f, 0.7071f);
+    f->dcur = f->dl_time_ms * 0.001f * DSP_SR;
+    dsp_biquad_set(&f->dl_hp, DSP_HP, 150.0f, 0.7071f);
     f->dl_quiet = dly_len;
     f->dl_type = 0;
     f->wear = 64.0f / 127.0f;
@@ -184,11 +185,11 @@ void fxbus_init(fxbus_t *f, int16_t *dly_buf, int dly_len)
     f->drive = 2.0f;
     f->dist_mode = 0;
     f->volume = 0.35f;
-    d9_shape_prep(&f->shape, f->drive, -1);
+    dsp_shape_prep(&f->shape, f->drive, -1);
     fx_comp_prep(f);
-    f->c_drel = d9_exp_small(-1.0f / (0.035f * D9_SR));
-    f->c_atk = d9_exp_small(-1.0f / (0.003f * D9_SR));
-    f->c_rel = d9_exp_small(-1.0f / (0.120f * D9_SR));
+    f->c_drel = dsp_exp_small(-1.0f / (0.035f * DSP_SR));
+    f->c_atk = dsp_exp_small(-1.0f / (0.003f * DSP_SR));
+    f->c_rel = dsp_exp_small(-1.0f / (0.120f * DSP_SR));
 
     for (int i = 0; i < FX_NPARAMS; ++i)
         f->pots[i] = fx_p[i].ui.def;
@@ -207,8 +208,6 @@ static inline float fx_psin(uint32_t ph)                 /* parabolic sine of a 
 /* ===================================================================== */
 /* ROOM (X0X): diffusers into an 8-line feedback delay network            */
 /* ===================================================================== */
-/* The design, its storage format and its measured costs: docs/plans/2026-10-15-room-reverb.md. */
-
 /* The lines' lengths (fxbus.h). Primes, so no two lines have a resonance in common below the sample
  * rate, spread over about an octave (25.5 .. 50.9 ms); the shortest is just above the shortest comb
  * of the former CLASSIC reverb (9W9's), so the room sounds the same size. All are equal modulo 16, so
@@ -254,7 +253,7 @@ static inline float fx_pow2i(int32_t e)
  * block-float. Choose the step, 2^e / 128, so the block's peak is under 127.5 steps; round each
  * sample to the nearest step; store the 16 mantissas and e. Store a block whose peak is below
  * FX_RM_TINY as zeros. Return whether the stored block is nonzero. */
-D9_INLINE int fx_rm_commit(fx_room_t *rm, int j)
+DSP_INLINE int fx_rm_commit(fx_room_t *rm, int j)
 {
     const float *v = rm->stage[j];
     const int32_t blk = rm->base[j] + rm->wblk[j];
@@ -263,7 +262,7 @@ D9_INLINE int fx_rm_commit(fx_room_t *rm, int j)
     /* Find the peak: the largest of the samples' bits with the sign cleared (non-negative floats
      * order as their bits do), as four running maxima so the compares don't wait on each other. */
     uint32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
-    D9_UNROLL_ALL
+    DSP_UNROLL_ALL
     for (int k = 0; k < FX_RM_BLK; k += 4) {
         fm_bits_t c0, c1, c2, c3;
         c0.f = v[k]; c1.f = v[k + 1]; c2.f = v[k + 2]; c3.f = v[k + 3];
@@ -278,7 +277,7 @@ D9_INLINE int fx_rm_commit(fx_room_t *rm, int j)
     const uint32_t peak = p2 > p0 ? p2 : p0;
 
     const fm_bits_t tiny = { .f = FX_RM_TINY };
-    if (D9_UNLIKELY(peak < tiny.u)) {         /* (rare: keep the usual case's path straight) */
+    if (DSP_UNLIKELY(peak < tiny.u)) {         /* (rare: keep the usual case's path straight) */
         for (int k = 0; k < FX_RM_BLK; ++k)
             m[k] = 0;
         rm->exp[blk] = 0;
@@ -292,7 +291,7 @@ D9_INLINE int fx_rm_commit(fx_room_t *rm, int j)
     /* Round to the nearest step: the last mantissa bit of 1.5 2^(e+16) is worth one step, so the
      * low byte of v[k] + magic is the rounded mantissa. */
     const fm_bits_t magic = { .u = FX_MAGIC_BITS(e + 16) };
-    D9_UNROLL_ALL
+    DSP_UNROLL_ALL
     for (int k = 0; k < FX_RM_BLK; ++k) {
         fm_bits_t q;
         q.f = v[k] + magic.f;
@@ -307,12 +306,12 @@ D9_INLINE int fx_rm_commit(fx_room_t *rm, int j)
  * sample). from and to are constants wherever this is used, so the loop unrolls completely. Each
  * mantissa is loaded a sample ahead of its use, which lets the compiler pair each conversion with
  * the store before it (fewer cycles on the device; the same values). */
-D9_INLINE void fx_rm_unpack(const fx_room_t *rm, int32_t blk, int32_t from, int32_t to, float c, float *dst)
+DSP_INLINE void fx_rm_unpack(const fx_room_t *rm, int32_t blk, int32_t from, int32_t to, float c, float *dst)
 {
     const int8_t *m = rm->man + blk * FX_RM_BLK;
     const float step = fx_pow2i(rm->exp[blk] - 7) * c;           /* 2^e / 128, times c */
     int32_t mk = m[from];
-    D9_UNROLL_ALL
+    DSP_UNROLL_ALL
     for (int32_t k = from; k < to - 1; ++k) {
         const int32_t next = m[k + 1];
         *dst++ = (float)mk * step;
@@ -326,7 +325,7 @@ D9_INLINE void fx_rm_unpack(const fx_room_t *rm, int32_t blk, int32_t from, int3
  * is at offset off of the block about to be written: that block still holds the samples written
  * nblk blocks before, and must be read before its commit. The 16 reads take the rest of it and the
  * start of the next block, the oldest. */
-D9_INLINE void fx_rm_fetch(fx_room_t *rm, int j, int32_t off)
+DSP_INLINE void fx_rm_fetch(fx_room_t *rm, int j, int32_t off)
 {
     const int32_t nblk = rm->nblk[j];
     int32_t b = rm->wblk[j];
@@ -346,16 +345,16 @@ _Static_assert(FX_RM_OFF(FX_RM_L1) == FX_RM_OFF(FX_RM_L0) && FX_RM_OFF(FX_RM_L2)
                FX_RM_OFF(FX_RM_L7) == FX_RM_OFF(FX_RM_L0), "ROOM's lengths: all the same modulo 16");
 _Static_assert(FX_RM_OFF(FX_RM_L0) != 0,
                "ROOM's lengths: not a multiple of 16 (fx_rm_unpack needs from < to)");
-D9_NOINLINE void fx_rm_fetch_all(fx_room_t *rm)
+DSP_NOINLINE void fx_rm_fetch_all(fx_room_t *rm)
 {
-    D9_NO_UNROLL
+    DSP_NO_UNROLL
     for (int j = 0; j < FX_RM_N; ++j)
         fx_rm_fetch(rm, j, FX_RM_OFF(FX_RM_L0));
 }
 
 /* Commit all eight lines' finished blocks, and move each line's write on a block. Return whether any
  * block was nonzero. */
-D9_NOINLINE int fx_rm_commit_all(fx_room_t *rm)
+DSP_NOINLINE int fx_rm_commit_all(fx_room_t *rm)
 {
     int heard = 0;
     for (int j = 0; j < FX_RM_N; ++j) {
@@ -382,14 +381,14 @@ D9_NOINLINE int fx_rm_commit_all(fx_room_t *rm)
 static void fx_room_times(fx_room_t *rm, float t_dc, float t_ny)
 {
     /* the reference's damper, and its response at 3 kHz relative to DC, squared, as log2 */
-    const float sref = FX_RM_LREF * (1.0f / D9_SR);
+    const float sref = FX_RM_LREF * (1.0f / DSP_SR);
     const float gn = fm_minf(1.0f, fm_exp2f(-9.9657843f * sref / t_ny               /* 3 log2(10) */
                                             + 9.9657843f * sref / t_dc));
     const float ar = (1.0f - gn) / (1.0f + gn);
     const float lq2 = fm_log2f((1.0f - ar) * (1.0f - ar) / (1.0f - 2.0f * ar * FX_RM_COS_M + ar * ar));
     float g_sum = 0.0f, a_sum = 0.0f;
     for (int j = 0; j < FX_RM_N; ++j) {
-        const float sec = (float)fx_rm_len[j] * (1.0f / D9_SR);
+        const float sec = (float)fx_rm_len[j] * (1.0f / DSP_SR);
         const float g = fm_exp2f(-9.9657843f * sec / t_dc);
         /* the pole a whose response at 3 kHz relative to DC, squared, is r: (1 - a)^2 = r (1 - 2 a cos + a^2),
          * the smaller root, in the form that stays exact as r -> 1 (no damping: a = 0) */
@@ -451,7 +450,7 @@ static void fx_room_reset(fxbus_t *f)
  * combine lines only within a group of four, so they are done here, while the four dampers' outputs
  * are in registers; fx_rm_net does the third. The lines go in two groups of four because all eight in
  * one loop run out of registers. */
-D9_INLINE void fx_rm_damp4(fx_room_t *rm, int j, int32_t pos, int m)
+DSP_INLINE void fx_rm_damp4(fx_room_t *rm, int j, int32_t pos, int m)
 {
     const float *r0 = &rm->read[j][pos], *r1 = &rm->read[j + 1][pos], *r2 = &rm->read[j + 2][pos],
                 *r3 = &rm->read[j + 3][pos];
@@ -476,7 +475,7 @@ D9_INLINE void fx_rm_damp4(fx_room_t *rm, int j, int32_t pos, int m)
 /* Run the network over samples [pos, pos + m) of the block: the dampers and the mix, with the input
  * xin added to each line at its sign, into stage; and add the outputs, times lvl, into out and out_r.
  * Nothing here reads what it writes: a line's reads were written at least 16 samples before. */
-D9_INLINE void fx_rm_net(fx_room_t *rm, const float *xin, int32_t pos, int m, float *out, float *out_r,
+DSP_INLINE void fx_rm_net(fx_room_t *rm, const float *xin, int32_t pos, int m, float *out, float *out_r,
                          float lvl)
 {
     const float tap_a = rm->tap_a;
@@ -520,11 +519,11 @@ D9_INLINE void fx_rm_net(fx_room_t *rm, const float *xin, int32_t pos, int m, fl
 
 /* Run fx_rm_net over a whole block, or over part of one. Each is its own function so that the compiler
  * keeps more of it in registers; the whole-block one has its counts as constants. */
-D9_NOINLINE void fx_rm_net_blk(fx_room_t *rm, const float *xin, float *out, float *out_r, float lvl)
+DSP_NOINLINE void fx_rm_net_blk(fx_room_t *rm, const float *xin, float *out, float *out_r, float lvl)
 {
     fx_rm_net(rm, xin, 0, FX_RM_BLK, out, out_r, lvl);
 }
-D9_NOINLINE void fx_rm_net_part(fx_room_t *rm, const float *xin, int32_t pos, int m, float *out, float *out_r,
+DSP_NOINLINE void fx_rm_net_part(fx_room_t *rm, const float *xin, int32_t pos, int m, float *out, float *out_r,
                                 float lvl)
 {
     fx_rm_net(rm, xin, pos, m, out, out_r, lvl);
@@ -533,7 +532,7 @@ D9_NOINLINE void fx_rm_net_part(fx_room_t *rm, const float *xin, int32_t pos, in
 /* Run one diffuser, an allpass, on one sample x, and return its output:
  * bo = buf[p]; v = x + g bo; buf[p] = v; return bo - g v.
  * buf is int16, in the diffusers' units; *pp is the place p in buf[0 .. len), moved on by one. */
-D9_INLINE float fx_rm_ap(int16_t **pp, int16_t *buf, int32_t len, float g, float x)
+DSP_INLINE float fx_rm_ap(int16_t **pp, int16_t *buf, int32_t len, float g, float x)
 {
     int16_t *const p = *pp;
     const float bo = (float)*p;
@@ -576,14 +575,14 @@ static void fx_room(fxbus_t *f, const float *in, float *out, float *out_r, int n
         if (pos == 0)
             fx_rm_fetch_all(rm);
 
-        /* High-pass the input into xin, in the diffusers' units (d9_biquad_tick, with its state held
+        /* High-pass the input into xin, in the diffusers' units (dsp_biquad_tick, with its state held
          * in registers). */
         {
-            d9_biquad_t *h = &f->rv_hp;
+            dsp_biquad_t *h = &f->rv_hp;
             const float b0 = h->b0 * FX_RM_DSCALE, b1 = h->b1 * FX_RM_DSCALE, b2 = h->b2 * FX_RM_DSCALE;
             const float a1 = h->a1, a2 = h->a2;
             float x1 = h->x1, x2 = h->x2, y1 = h->y1 * FX_RM_DSCALE, y2 = h->y2 * FX_RM_DSCALE;
-            D9_UNROLL(4)
+            DSP_UNROLL(4)
             for (int t = 0; t < m; ++t) {
                 const float x = in[i0 + t], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
                 x2 = x1; x1 = x;
@@ -657,7 +656,7 @@ static inline float dl_tap(const int16_t *buf, int32_t len, float flen, int32_t 
  * to fit (a 2 s line: 1 s); past that it plays centred. */
 static void fx_delay(fxbus_t *f, const float *in, float *out, float *out_r, int n)
 {
-    const float target = f->dl_time_ms * 0.001f * D9_SR;
+    const float target = f->dl_time_ms * 0.001f * DSP_SR;
     const int32_t len = f->dlen;
     const int tape = f->dl_type == 1;
     if (f->dl_quiet >= len) {
@@ -681,8 +680,8 @@ static void fx_delay(fxbus_t *f, const float *in, float *out, float *out_r, int 
                 }
                 f->dcur = dc;
             }
-            f->wow_ph += d9_inc(0.5f) * (uint32_t)n;
-            f->flut_ph += d9_inc(6.1f) * (uint32_t)n;
+            f->wow_ph += dsp_inc(0.5f) * (uint32_t)n;
+            f->flut_ph += dsp_inc(6.1f) * (uint32_t)n;
             return;
         }
     }
@@ -702,7 +701,7 @@ static void fx_delay(fxbus_t *f, const float *in, float *out, float *out_r, int 
         const float fdbk = f->dl_fdbk;
         const float tc = 0.06f + f->dl_tone * 0.6f;
         for (int i = 0; i < n; ++i) {
-            const float x = d9_biquad_tick(&f->dl_hp, in[i]);
+            const float x = dsp_biquad_tick(&f->dl_hp, in[i]);
             dcur += (target - dcur) * 0.0008f;
             float rp = (float)w - dcur;
             while (rp < 0.0f) rp += flen;
@@ -734,15 +733,15 @@ static void fx_delay(fxbus_t *f, const float *in, float *out, float *out_r, int 
          * saturation and a 30 Hz DC block inside it, feedback up to 1.15 */
         const float wear = f->wear;
         const float depth = 0.1f + 1.9f * wear;                  /* x nominal; 1 at wear ~0.5 */
-        const float wow_a = 1.5f * D9_MS * depth, flut_a = 0.15f * D9_MS * depth;
-        const uint32_t wow_i = d9_inc(0.5f), flut_i = d9_inc(6.1f);
+        const float wow_a = 1.5f * DSP_MS * depth, flut_a = 0.15f * DSP_MS * depth;
+        const uint32_t wow_i = dsp_inc(0.5f), flut_i = dsp_inc(6.1f);
         const float fdbk = f->dl_fdbk * (1.15f / 0.85f);
         const float tc = (0.06f + f->dl_tone * 0.6f) * (0.6f - 0.3f * wear);
         const float g = 1.0f + 1.5f * wear, inv_g = 1.0f / g;
         uint32_t wp = f->wow_ph, fp = f->flut_ph;
         float hp = f->tape_hp;
         for (int i = 0; i < n; ++i) {
-            const float x = d9_biquad_tick(&f->dl_hp, in[i]);
+            const float x = dsp_biquad_tick(&f->dl_hp, in[i]);
             dcur += (target - dcur) * 0.0008f;
             wp += wow_i;
             fp += flut_i;
@@ -758,7 +757,7 @@ static void fx_delay(fxbus_t *f, const float *in, float *out, float *out_r, int 
             const float y2 = ping ? dl_tap(buf, len, flen, w, 2.0f * dmod) : y;
             lp += (y2 * fdbk - lp) * tc;
             if (fm_fabsf(lp) < 1e-20f) lp = 0.0f;
-            float s = d9_tanh(lp * g) * inv_g;                   /* tape saturation holds the loop */
+            float s = dsp_tanh(lp * g) * inv_g;                   /* tape saturation holds the loop */
             hp += (s - hp) * 0.0042725f;                          /* 30 Hz: no DC latch-up past unity */
             s -= hp;
             int32_t k = (int32_t)((x + s) * 2048.0f);
@@ -803,7 +802,7 @@ void fxbus_process(fxbus_t *f, const float *dry, const float *rev, const float *
     if (f->dist_mode >= 1) {
         const float k = f->drive;
         for (int i = 0; i < n; ++i)
-            out[i] = d9_shape(&f->shape, out[i] * k, f->crush_st) * 0.7f;
+            out[i] = dsp_shape(&f->shape, out[i] * k, f->crush_st) * 0.7f;
     }
     if (f->comp > 0.001f) {
         const float thr = f->c_thr, slope = f->c_slope, makeup = f->c_makeup;
@@ -849,8 +848,8 @@ void fxbus_process_st(fxbus_t *f, const float *dry_l, const float *dry_r, const 
     if (f->dist_mode >= 1) {
         const float k = f->drive;
         for (int i = 0; i < n; ++i) {
-            out_l[i] = d9_shape(&f->shape, out_l[i] * k, f->crush_st) * 0.7f;
-            out_r[i] = d9_shape(&f->shape, out_r[i] * k, f->crush_str) * 0.7f;
+            out_l[i] = dsp_shape(&f->shape, out_l[i] * k, f->crush_st) * 0.7f;
+            out_r[i] = dsp_shape(&f->shape, out_r[i] * k, f->crush_str) * 0.7f;
         }
     }
     if (f->comp > 0.001f) {

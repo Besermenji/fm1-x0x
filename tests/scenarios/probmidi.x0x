@@ -1,0 +1,34 @@
+# NOTES OUT and probability: a step that fails its roll sends no MIDI note. 303 A at 50 % on all 16 steps,
+# four bars: as many note-ons go out as 303 notes sound.
+wait 300
+tapkey w0
+tapkey w1
+tapkey w2
+tapkey w3
+tapkey w4
+tapkey w5
+tapkey w6
+tapkey w7
+tapkey w8
+tapkey w9
+tapkey w10
+tapkey w11
+tapkey w12
+tapkey w13
+tapkey w14
+tapkey w15
+lanefill 5 0 0 50 50
+# GLO > NOTES OUT on (the second row)
+tap GLO
+turn SELECT 1
+turn ALGO 1
+tap HOME
+expect noteons 0
+tap PLAY
+wait 7600
+tap PLAY
+wait 200
+# some steps played and some did not (64 steps)
+expect played >10
+expect played <54
+expect noteskew 0

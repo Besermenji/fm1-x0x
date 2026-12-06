@@ -7,20 +7,24 @@
     python3 tools/x0x_backup.py info FILE
 
 A backup (.x0b) holds the project: the sounds, the 32 patterns, the song, the knob motion, the tempo and the
-settings. Not the break loops in the sample slots (load them again from their WAV files: tools/upload_breaks.py or
-the break loops page) and not the panel's calibration. X0X can play on while it is backed up (changes not saved yet
-are left out then: stop first to have them).
+settings. Not what is in the sample slots, and not the panel's calibration. X0X can play on while it is backed up
+(changes not saved yet are left out then: stop first to have them).
+
+This is for our build (firmware numbers FM-1_8XXYYZZ), 1.4 or later. The sounds and the patterns are saved in a data
+format (firmware/src/app/x0x.h DATA_FORMAT) that each file states, and a backup restores only into a firmware of the
+same one: the FM-1 does not check it, so this refuses before anything is sent (DATA_FORMATS).
 
 A restore replaces the project. X0X must be stopped ("STOP FIRST" otherwise). It receives the whole backup and
 checks it (every part's CRC-32, the whole file's) before anything changes, then asks on its screen: RESTORE FROM
-USB? SEL yes, HOME no. A cut cable, a damaged file or HOME changes nothing (firmware/src/backup.c). A backup of a
-project an older X0X saved loads as that project would at power-on.
+USB? SEL yes, HOME no. A cut cable, a damaged file or HOME changes nothing (firmware/src/backup.c).
 
-Needs mido with python-rtmidi (as tools/fm1_install.py). Exit codes: 0 done, 1 cancelled or failed, 2 bad arguments
-or file, 3 FM-1 not found, 4 connection lost or the FM-1 stopped answering, 5 playing (stop it first), 6 not X0X.
+Needs mido with python-rtmidi (as tools/fm1_install.py). Exit codes: 0 done, 1 cancelled or failed, or a backup the
+FM-1 itself could not take back, 2 bad arguments or file, 3 FM-1 not found, 4 connection lost or the FM-1 stopped
+answering, 5 playing (stop it first), 6 not our X0X, 1.4 or later.
 """
 import argparse
 import os
+import re
 import struct
 import sys
 import time
@@ -32,7 +36,7 @@ import fm1_install as I  # noqa: E402
 
 RS_REQ, BU_REQ, BU_END = 0x41, 0x42, 0x43
 OK_ADDR, ASK_ADDR, FAIL_ADDR = 0xC0000000, 0xC1000000, 0xCF000000
-MAGIC, VERSION, NOBJ, HEAD, REC, PAYLOAD_MAX = b"X0XB", 1, 6, 16, 8, 3840
+MAGIC, VERSION, NOBJ, HEAD, REC, PAYLOAD_MAX = b"2X0B", 1, 6, 16, 8, 3840
 OBJ_IDS = [0, 1, 2, 3, 5, 6]                      # firmware/src/app/plat.h: OBJ_SET, OBJ_SOUND, OBJ_PAT0, OBJ_PAT1,
                                                   # OBJ_SONG, OBJ_MOTION (not OBJ_PANEL, 4)
 PLAYING, DECLINED = 10, 11
@@ -41,7 +45,12 @@ ERRORS = {1: "the file's size", 2: "the transfer (a read request unanswered)", 3
           7: "a flash erase", 8: "a flash write", 9: "the read-back (the flash does not hold what was written)",
           10: "X0X is playing: STOP FIRST, then restore", 11: "answered HOME (no) on the FM-1",
           12: "writing the headers (the FM-1 finishes it when switched on again)"}
-X0X = "FM-1_9"                    # X0X's package identity (tools/build.py PRODUCT)
+X0X = "FM-1_8"                    # our build's package identity (tools/build.py PRODUCT)
+STOCK = "FM-1_9"                  # X0X's own releases: their backups are not ours
+PROJ_MAGIC, SET_FORMAT = 0x50305832, 1            # the settings object's head (x0x.h), "2X0P"
+# the first release of each data format (x0x.h DATA_FORMAT: the sound's and the patterns' layout), oldest first. A
+# firmware that changes DATA_FORMAT adds its line here and in web/backup/index.html (tests/x0x_backup_test.py)
+DATA_FORMATS = [((1, 4, 0), 1), ((1, 5, 0), 2)]
 DELAY = {"poll": 0.5, "idle": 10.0, "ask": 75.0, "first": 3.0}
 EXIT = dict(I.EXIT, playing=5)
 
@@ -122,14 +131,103 @@ def summary(objs):
     return f"{sum(len(d) for _, d in objs)} bytes: " + (", ".join(parts) if parts else "an empty project")
 
 
+def version_of(ident):
+    """FM-1_8XXYYZZ -> (X, Y, Z); None for a dev build or anything else"""
+    m = re.fullmatch(X0X + r"(\d\d)(\d\d)(\d\d)", ident)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def vtext(v):
+    return f"{v[0]}.{v[1]}" + (f".{v[2]}" if v[2] else "")
+
+
+def format_of(version):
+    """the data format a release saves in; None below the first"""
+    have = None
+    for first, fmt in DATA_FORMATS:
+        if version >= first:
+            have = fmt
+    return have
+
+
+def releases(fmt):
+    """the releases that read data format fmt, in words; None if this tool does not know it"""
+    for i, (first, f) in enumerate(DATA_FORMATS):
+        if f == fmt:
+            if i + 1 == len(DATA_FORMATS):
+                return f"{vtext(first)} and later"
+            nxt = DATA_FORMATS[i + 1][0]
+            if nxt[:1] == first[:1] and nxt[1] == first[1] + 1:
+                return f"{first[0]}.{first[1]}.x only"
+            return f"{vtext(first)} up to, not including, {vtext(nxt)}"
+    return None
+
+
+def data_formats(objs):
+    """the format words of the sound's and the stream's objects (each payload starts with its own), sorted"""
+    return sorted({struct.unpack_from("<I", d)[0] if len(d) >= 4 else 0 for o, d in objs if o != 0 and d})
+
+
+def settings_ok(objs):
+    """the settings are absent, or this build's"""
+    d = dict(objs).get(0, b"")
+    return not d or (len(d) >= 8 and struct.unpack_from("<II", d) == (SET_FORMAT, PROJ_MAGIC))
+
+
+def unusable(objs):
+    """why no firmware of ours takes this backup, or None"""
+    if not settings_ok(objs):
+        return "its settings are another format's: it does not restore into this build"
+    f = data_formats(objs)
+    if len(f) > 1:
+        return f"it mixes data formats ({', '.join(map(str, f))}): it does not restore"
+    if f and releases(f[0]) is None:
+        return f"it is in data format {f[0]}, which this tool does not know (update this repository)"
+    return None
+
+
+def describe(objs):
+    """what the backup restores into, in words"""
+    why = unusable(objs)
+    if why:
+        return why
+    f = data_formats(objs)
+    if not f:
+        return f"no sounds or patterns in it: restores into X0X {vtext(DATA_FORMATS[0][0])} and later"
+    return f"data format {f[0]}: restores into X0X {releases(f[0])}"
+
+
+def why_not(objs, ident):
+    """why this backup does not go into the FM-1 that says it is ident, or None"""
+    v = version_of(ident)
+    if v is None:
+        return f"the FM-1 runs a dev build ({ident}), whose data format is not known: install a release first"
+    why = unusable(objs)
+    if why:
+        return why
+    f = data_formats(objs)
+    if f and f != [format_of(v)]:
+        return (f"the backup is in data format {f[0]} (it restores into X0X {releases(f[0])}), but the FM-1 runs "
+                f"{vtext(v)}, data format {format_of(v)}")
+    return None
+
+
 def find(backend, port):
     up = I.Updater(backend, port or "X0X")
     dev = up.find(only_port=bool(port))           # ports named "X0X" first, then any FM-1
     if not dev:
         raise I.not_found(up)
-    if not dev.id.text.startswith(X0X):
+    ident, why = dev.id.text, None
+    v = version_of(ident)
+    if ident.startswith(STOCK):
+        why = f"the FM-1 runs {ident}, X0X's own release: use X0X's backup page for it (this is for our build)"
+    elif not ident.startswith(X0X):
+        why = f"the FM-1 runs {ident}, not X0X ({X0X}XXYYZZ)"
+    elif v and format_of(v) is None:
+        why = f"the FM-1 runs X0X {vtext(v)}, whose backups are another format: this needs {vtext(DATA_FORMATS[0][0])} or later"
+    if why:
         dev.link.close()
-        raise I.InstallError("model", f"the FM-1 runs {dev.id.text}, not X0X ({X0X}xx)")
+        raise I.InstallError("model", why)
     return dev
 
 
@@ -183,10 +281,15 @@ def backup(backend, path, port=None, out=sys.stdout):
         raise I.InstallError("lost", f"the backup arrived damaged ({e}): run this again")
     with open(path, "wb") as f:
         f.write(image)
-    print(f"done: {path}  ({summary(objs)})", file=out)
+    print(f"done: {path}  ({summary(objs)})\n{describe(objs)}", file=out)
     if flags & 1:
         print("note: X0X had changes it had not saved yet (it was playing), so they are not in it (stop, then back "
               "up again to have them)", file=out)
+    why = why_not(objs, dev.id.text) if version_of(dev.id.text) else None
+    if why:                                       # (after an update that nothing has been saved since)
+        print(f"warning: the FM-1 holds a project its own firmware does not load: {why}. Press SAVE on the FM-1, "
+              f"then back up again for one it takes back", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -233,9 +336,15 @@ def restore(backend, path, port=None, yes=False, ask=I.ask_tty, out=sys.stdout):
         flags, objs = parse(image)
     except BackupError as e:
         raise I.InstallError("badpkg", f"{path}: {e}")
-    print(f"backup: {summary(objs)}", file=out)
+    print(f"backup: {summary(objs)}\n{describe(objs)}", file=out)
+    if unusable(objs):
+        raise I.InstallError("badpkg", f"{path}: {unusable(objs)}")
     dev = find(backend, port)
     print(f"device: {dev.id.text}  ({dev.name})", file=out)
+    why = why_not(objs, dev.id.text)
+    if why:
+        dev.link.close()
+        raise I.InstallError("badpkg", f"{path}: {why}. Nothing was sent")
     if not yes and not ask("Replace the project on X0X with this backup? (X0X asks too) [y/N] "):
         dev.link.close()
         print("cancelled", file=out)
@@ -274,6 +383,7 @@ def main(argv=None, backend=None, out=sys.stdout, ask=I.ask_tty):
                 flags, objs = parse(f.read())
             print(f"{a.file}: an X0X backup, {summary(objs)}" + (" (changes not saved left out)" if flags & 1 else ""),
                   file=out)
+            print(f"  {describe(objs)}", file=out)
             for o, d in objs:
                 print(f"  {name_of(o):10s} {len(d):5d} bytes" if d else f"  {name_of(o):10s}     -", file=out)
             return 0

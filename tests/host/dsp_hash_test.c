@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The engines' output bit for bit: bass303, drum909 and drum808 rendered over scenarios (notes, accents, slides,
- * idle gaps, swept pots, every drive / shape, lite, odd block sizes, stereo pans, sends), each hashed (FNV-1a over
+/* The engine's output bit for bit: bass303 rendered over scenarios (notes, accents, slides,
+ * idle gaps, swept pots, every drive / shape, lite, odd block sizes), each hashed (FNV-1a over
  * the float bits, signed zeros included) and compared with tests/host/dsp_hash.golden. A speed-up that is meant to
  * change no sample must leave every hash as it was.
  *   dsp_hash_test GOLDEN            compare
@@ -16,9 +16,9 @@
 #include <libproc.h>
 #include <unistd.h>
 #endif
+#define X0X_DSP_TABLES_DEFINE               /* the tables fxbus.c holds in the firmware */
 #include "bass303.h"
-#include "drum909.h"
-#include "drum808.h"
+#include "stab.h"
 
 #define NB 256
 static uint32_t rng = 0x12345678u;
@@ -158,80 +158,40 @@ static void s303_vol(const char *name)
     result(name, h, 128 * 8 * NB);
 }
 
-/* ---- drums ---- */
-static drum909_t d9;
-static drum808_t d8;
-static void rand_pots(int is909, int voice)
+/* ---- stab: every shape over a TB-3PO-like line (accents, slides, ties as held notes, rests), pots swept,
+ * random or fixed block sizes ---- */
+static void sstab(const char *name, int shape, int blk, int sweep, int seconds)
 {
-    int np = is909 ? drum909_nparams(voice) : drum808_nparams(voice), i;
-    for (i = 0; i < np; i++) {
-        const x0x_param_t *p = is909 ? drum909_param(voice, i) : drum808_param(voice, i);
-        int val = (int)(rnd() % (unsigned)(p->max + 1));
-        if ((rnd() % 3) == 0)
-            val = p->def;
-        if (is909)
-            drum909_set(&d9, voice, i, val);
-        else
-            drum808_set(&d8, voice, i, val);
-    }
-}
-
-/* mode: 0 the defaults, 1 random pots, 2 random pots and each voice let ring to its end (sparse hits);
- * stereo: render_st */
-static void sdrum(const char *name, int is909, int mode, int stereo, int blk, int seconds)
-{
-    static float dl[NB], dr[NB], rv[NB], dy[NB];
+    static stab_t st;
+    static float out[NB];
     uint64_t h = 0xCBF29CE484222325ull;
-    int t = 0, total = 44100 * seconds, next = 0, nv = is909 ? DR_NUM : D8_NUM, v;
+    int t = 0, total = 44100 * seconds, step = 0, next = 0, held = 0;
     ins0 = instr_now();
-    rng = 0x2545F491u ^ (uint32_t)(is909 * 17 + mode * 101 + stereo * 1009 + blk * 7919);
-    if (is909)
-        drum909_init(&d9);
-    else
-        drum808_init(&d8);
-    if (mode)
-        for (v = 0; v <= nv; v++)                 /* (nv: the kit) */
-            rand_pots(is909, v);
+    rng = 0x51AB51ABu ^ (uint32_t)(shape * 7919 + blk * 31 + sweep);
+    stab_init(&st);
+    stab_set(&st, STAB_SHAPE, shape);
     while (t < total) {
         int n = blksz(blk);
         if (n > total - t)
             n = total - t;
         if (t >= next) {
-            int hits = mode == 2 ? 1 : 1 + (int)(rnd() % 4), k;
-            for (k = 0; k < hits; k++) {
-                float vel = (rnd() % 4) == 0 ? 1.0f : (float)(20 + rnd() % 100) / 127.0f;
-                v = (int)(rnd() % (unsigned)nv);
-                if (mode && (rnd() % 4) == 0)
-                    rand_pots(is909, v);
-                if (is909)
-                    drum909_trigger(&d9, v, vel);
-                else
-                    drum808_trigger(&d8, v, vel);
+            if ((rnd() % 4) == 0 && held) {
+                stab_note_off(&st);
+                held = 0;
+            } else if ((rnd() % 3) != 0) {          /* else a tie: nothing new */
+                int note = 45 + (int)(rnd() % 24), acc = (rnd() % 3) == 0, sl = (rnd() % 4) == 0;
+                stab_note_on(&st, note, acc, sl && held);
+                held = 1;
             }
-            next = t + (mode == 2 ? 44100 * 3 + (int)(rnd() % 44100) : 2646 + (int)(rnd() % 8000));
+            next = t + 5292;
+            if (sweep && (++step % 3) == 0) {
+                int p = (int)(rnd() % STAB_NPARAMS);
+                if (p != STAB_SHAPE)
+                    stab_set(&st, p, (int)(rnd() % (unsigned)(stab_param(p)->max + 1)));
+            }
         }
-        memset(dl, 0, sizeof dl);
-        memset(dr, 0, sizeof dr);
-        memset(rv, 0, sizeof rv);
-        memset(dy, 0, sizeof dy);
-        if (is909) {
-            if (stereo)
-                drum909_render_st(&d9, dl, dr, rv, dy, n);
-            else
-                drum909_render(&d9, dl, rv, dy, n);
-        } else {
-            if (stereo)
-                drum808_render_st(&d8, dl, dr, rv, dy, n);
-            else
-                drum808_render(&d8, dl, rv, dy, n);
-        }
-        h = fnv(h, dl, n);
-        if (stereo)
-            h = fnv(h, dr, n);
-        h = fnv(h, rv, n);
-        h = fnv(h, dy, n);
-        h ^= (uint64_t)(is909 ? drum909_active(&d9) : drum808_active(&d8));
-        h *= 0x100000001B3ull;
+        stab_render(&st, out, n);
+        h = fnv(h, out, n);
         t += n;
     }
     result(name, h, total);
@@ -255,19 +215,11 @@ static void scenarios(void)
     s303("303_lite_sqr_rat", 1, BASS303_DRV_RAT, 1, 0, 1, 6);
     s303("303_lite_switch", 0, BASS303_DRV_SOFT, 2, 0, 1, 8);
     s303_vol("303_volume");
-    sdrum("909_default", 1, 0, 0, 0, 10);
-    sdrum("909_pots", 1, 1, 0, 0, 20);
-    sdrum("909_pots_st", 1, 1, 1, 0, 20);
-    sdrum("909_ring_st", 1, 2, 1, 0, 60);
-    sdrum("909_blk1", 1, 1, 1, 1, 4);
-    sdrum("909_blk256", 1, 1, 1, 256, 20);
-    sdrum("808_default", 0, 0, 0, 0, 10);
-    sdrum("808_pots", 0, 1, 0, 0, 20);
-    sdrum("808_pots_st", 0, 1, 1, 0, 20);
-    sdrum("808_ring_st", 0, 2, 1, 0, 60);
-    sdrum("808_blk1", 0, 1, 1, 1, 4);
-    sdrum("808_blk7", 0, 1, 0, 7, 10);
-    sdrum("808_blk256", 0, 1, 1, 256, 20);
+    sstab("stab_min", STAB_MIN, 0, 0, 6);
+    sstab("stab_m7_sweep", STAB_M7, 0, 1, 8);
+    sstab("stab_5th_blk256", STAB_FIFTH, 256, 1, 6);
+    sstab("stab_sus4_blk1", STAB_SUS4, 1, 0, 2);
+    sstab("stab_phryg_sweep", STAB_PHRYG, 37, 1, 6);
 }
 
 int main(int argc, char **argv)

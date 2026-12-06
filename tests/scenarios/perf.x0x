@@ -1,7 +1,6 @@
 # PERF: the performance screen, and PERF TEST (three patterns of its own on the factory sound), which
 # must put back everything it changed: the patterns, the sound, the tempo, the mutes, the song mode.
 wait 300
-tapkey b0
 tapkey w0
 tapkey w8
 press HOME
@@ -9,8 +8,8 @@ turn SELECT -5
 release HOME
 expect tempo 120
 tap HOME
-tapkey b2
-expect mute 4194304
+tapkey b1
+expect mute 2
 # GLO > PERFORMANCE (the twenty-second row)
 tap GLO
 turn SELECT 21
@@ -34,14 +33,18 @@ expect perftest 3
 expect perfres0 >0
 expect perfres1 >0
 expect perfres2 >0
+# one core (the host's default): nothing ran on the second
+expect perfc20 0
+expect perfc21 0
+expect perfc22 0
 shot p03_results.png
 # everything back
 expect patptr 1
 expect playing 0
 expect tempo 120
-expect mute 4194304
-expect hit0.0.8 1
-expect sound2.0.0 48
+expect mute 2
+expect gate0.8 1
+expect sound0.0.0 48
 # run it again and stop it halfway with HOME: everything back as well
 expect view 7
 tap SEL
@@ -57,4 +60,22 @@ expect perftest -1
 expect patptr 1
 expect playing 0
 expect tempo 120
-expect mute 4194304
+expect mute 2
+# with the second core the test measures its own work too (303 B renders there)
+cpu2 1
+expect view 7
+tap SEL
+turn SELECT 1
+tap SEL
+wait 16300
+expect perftest 3
+# (in ONE 303 the second core only renders an idle 303 B: too little to expect)
+expect perfc21 >0
+expect perfc22 >0
+shot p04_two_cores.png
+# and the live page's sixth slot
+tap PLAY
+wait 2500
+shot p05_live_two_cores.png
+tap PLAY
+wait 300

@@ -1,37 +1,39 @@
-# GLO > KEY SOUND: by default a black drum key selects silently while the pattern plays; stopped,
-# or with REC on, it plays. ALWAYS plays it every time.
+# GLO > KEY SOUND, on a 303 step: by default a step put on sounds while stopped and not while the
+# pattern plays; ALWAYS sounds it every time. The part is muted, so only the key's sound is heard.
 wait 300
-# only the (empty) 909 heard: mute 303A, 303B and the break on HOME
+# (303 A's sends off, so no tail is left)
+param 2 0 1 0
+param 2 0 2 0
 tap HOME
-tapkey b2
-tapkey b3
-tapkey b4
-expect mute 29360128
+tapkey b0
+expect mute 1
 tap EDIT
 expect part 0
-# stopped: the key plays its drum
+# stopped: the key sounds
 peakreset
-tapkey b0
-wait 300
+tapkey w0
+wait 100
 expect peak_db_min -40
 wait 1500
-# playing an empty pattern: silent, and a black key only selects
+# playing: silent
 tap PLAY
 expect playing 1
 wait 500
 peakreset
+tapkey w1
 wait 400
 expect peak_db_max -70
-tapkey b1
-wait 400
-expect peak_db_max -70
-expect sel 1
-# REC on: the key plays (and records)
-tap REC
+expect gate0.1 1
+# GLO > KEY SOUND ALWAYS: heard while playing too
+tap GLO
+turn SELECT 15
+turn ALGO 1
+tap GLO
+tap HOME
+tap EDIT
 peakreset
-tapkey b0
-wait 300
+tapkey w2
+wait 100
 expect peak_db_min -40
-tap REC
 tap PLAY
-wait 1500
+wait 500

@@ -2,7 +2,6 @@
 # the steps it reaches); a key played over a held one slides into it. Stopped, a key played over
 # another slides from the step written before it.
 wait 300
-turn ALGO 2
 tap SEQ
 expect tempo 125
 tap REC

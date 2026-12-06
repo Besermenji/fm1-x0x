@@ -1,8 +1,7 @@
 # Probability cycles (A:B): SELECT on a held step, down past 5%: 1:2 2:2 1:3 ... 8:8. A step at A:B plays on
-# the A-th of every B passes of its part's pattern. A kick on 1, 5, 9, 13; step 1 at 1:4 (passes 1 and 5 of
-# 8), step 9 at 2:2 (passes 2, 4, 6, 8): with NOTES OUT, 2 + 8 + 4 + 8 = 22 kicks in 8 bars.
+# the A-th of every B passes of its part's pattern. A 303 note on 1, 5, 9, 13; step 1 at 1:4 (passes 1 and 5 of
+# 8), step 9 at 2:2 (passes 2, 4, 6, 8): 2 + 8 + 4 + 8 = 22 notes in 8 bars.
 wait 300
-tapkey b0
 tapkey w0
 tapkey w4
 tapkey w8
@@ -11,29 +10,29 @@ tapkey w12
 key w0 down
 turn SELECT -25
 key w0 up
-expect laneval7.0.0.0 106
+expect laneval5.0.0.0 106
 key w8 down
 turn SELECT -21
 key w8 up
-expect laneval7.0.0.8 102
+expect laneval5.0.0.8 102
 # the end of the line: 8:8, and back up to 100 % (no value)
 key w12 down
 turn SELECT -60
 key w12 up
-expect laneval7.0.0.12 135
+expect laneval5.0.0.12 135
 key w12 down
 turn SELECT 60
 key w12 up
-expect laneval7.0.0.12 255
-expect hit0.0.0 1
-expect hit0.0.8 1
+expect laneval5.0.0.12 255
+expect gate0.0 1
+expect gate0.8 1
 tap GLO
 turn SELECT 1
 turn ALGO 1
 tap HOME
 tap EDIT
-expect noteons 0
+expect played 0
 tap PLAY
 wait 15000
 tap PLAY
-expect noteons 22
+expect played 22

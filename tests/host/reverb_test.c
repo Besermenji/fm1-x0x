@@ -34,7 +34,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#define X0X_DRUM_TABLES_DEFINE              /* no drum909.c in this link: the tables are defined here */
 #include "../../firmware/src/dsp/fxbus.c"
 
 #define N 256
@@ -152,7 +151,7 @@ static const float DG[4] = {FX_RM_G0, FX_RM_G1, FX_RM_G2, FX_RM_G3};
 typedef struct {
     float line[8][FX_RM_LMAX], dif[4][FX_RM_DIF_TOTAL], lp[8], tl, tr;
     int pos[8], dpos[4];
-    d9_biquad_t hp;
+    dsp_biquad_t hp;
 } ref_t;
 static ref_t R;
 
@@ -162,7 +161,7 @@ static void ref_run(ref_t *r, const fxbus_t *f, const float *in, float *ol, floa
     const fx_room_t *rm = &f->room;
     const float lvl = f->rv_level * rm->out_gain * 0.35355339f * rm->tap_k;
     for (int i = 0; i < n; i++) {
-        float x = d9_biquad_tick(&r->hp, in[i]), s[8];
+        float x = dsp_biquad_tick(&r->hp, in[i]), s[8];
         for (int k = 0; k < 4; k++) {
             float bo = r->dif[k][r->dpos[k]], v = x + DG[k] * bo;
             r->dif[k][r->dpos[k]] = v;

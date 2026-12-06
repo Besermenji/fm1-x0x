@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""X0X MCP server: builds, tests and simulator runs as tools for Claude Code.
+
+JSON-RPC 2.0 over stdio, one JSON object per line. Standard library only. stdout carries protocol and nothing
+else; logs go to stderr. No tool here reaches an FM-1: they build, test and run the host simulator.
+
+  python3 tools/x0x_mcp.py            (registered by .mcp.json)
+"""
+import array
+import base64
+import fnmatch
+import json
+import math
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT_ROOT = ROOT / "build" / "mcp"
+HOST = ROOT / "build" / "host" / "x0x_host"
+DEFAULT_PROTOCOL = "2025-06-18"
+TIMEOUT = {"host": 300, "firmware": 1800, "tests": 1200, "script": 600}
+
+
+def log(*a):
+    print("x0x_mcp:", *a, file=sys.stderr, flush=True)
+
+
+class ToolError(Exception):
+    """The tool ran and failed: reported as isError content, not as a protocol error."""
+
+
+class ArgError(Exception):
+    """Bad arguments: a JSON-RPC -32602."""
+
+
+# ------------------------------------------------------------------ helpers ---
+def tail(text, n):
+    lines = text.splitlines()
+    if len(lines) <= n:
+        return "\n".join(lines)
+    return "\n".join([f"... ({len(lines) - n} earlier lines left out)"] + lines[-n:])
+
+
+def run(cmd, timeout, env=None):
+    """Run cmd in ROOT; returns (returncode, stdout+stderr text). A timeout is a ToolError."""
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    # its own process group: on a timeout the whole tree goes (a build's compilers, docker), not just the shell
+    p = subprocess.Popen(cmd, cwd=ROOT, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, _ = p.communicate()
+        raise ToolError(f"timed out after {timeout} s: {' '.join(cmd)}\n" + tail(out.decode("utf-8", "replace"), 20))
+    return p.returncode, out.decode("utf-8", "replace")
+
+
+def new_outdir(tool):
+    d = OUT_ROOT / f"{tool}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{int(time.time() * 1000) % 1000:03d}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def text(s):
+    return {"type": "text", "text": s}
+
+
+def reject_unknown(args, allowed):
+    extra = sorted(set(args) - set(allowed))
+    if extra:
+        raise ArgError(f"unknown argument(s): {', '.join(extra)}")
+
+
+def check_str(args, name, required=False):
+    v = args.get(name)
+    if v is None:
+        if required:
+            raise ArgError(f"{name} is required")
+        return None
+    if not isinstance(v, str) or not v.strip():
+        raise ArgError(f"{name} must be a non-empty string")
+    return v
+
+
+# -------------------------------------------------------------------- tools ---
+def t_build_host(args):
+    reject_unknown(args, [])
+    rc, out = run(["sh", "host/build_host.sh"], TIMEOUT["host"])
+    if rc:
+        raise ToolError("host build failed:\n" + tail(out, 40))
+    return [text("host build ok: build/host/x0x_host\n" + tail(out, 5))]
+
+
+def t_build_firmware(args):
+    reject_unknown(args, ["release"])
+    rel = check_str(args, "release")
+    cmd = ["./build.sh"]
+    if rel:
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]*", rel):
+            raise ArgError("release must look like 1.6 or 0.1-beta")
+        cmd += ["--release", rel]
+    rc, out = run(cmd, TIMEOUT["firmware"], {"PYTHON": os.environ.get("PYTHON") or "python3"})
+    if rc:
+        raise ToolError("firmware build failed:\n" + tail(out, 40))
+    summary = [ln for ln in out.splitlines() if re.search(r"\bimage \d+ B\b", ln)]
+    msg = "firmware build ok\n" + ("\n".join(summary) if summary else tail(out, 10))
+    if rel:
+        pkg = ROOT / "build" / f"x0x-{rel}.fwsc"
+        msg += f"\npackage: {pkg.relative_to(ROOT)}" + ("" if pkg.exists() else " (not found)")
+    return [text(msg)]
+
+
+def parse_runner(out, hide_ok=()):
+    """(ok, fail, skip, failed names) from tests/run_tests.sh's own lines: exactly two spaces, then ok|FAIL|skip.
+    The log tail it echoes under a FAIL is indented further, so a test's own 'ok' / 'FAIL' lines don't count.
+    An ok of a name in hide_ok is left out (host-build, which a filtered run does for what it chose)."""
+    ok = fail = skip = 0
+    failed = []
+    for ln in out.splitlines():
+        m = re.match(r"  (ok|FAIL|skip)\s+(\S+)", ln)
+        if not m:
+            continue
+        if m.group(1) == "ok":
+            ok += m.group(2) not in hide_ok
+        elif m.group(1) == "FAIL":
+            fail += 1
+            failed.append(m.group(2))
+        else:
+            skip += 1
+    return ok, fail, skip, failed
+
+
+def t_run_tests(args):
+    reject_unknown(args, ["only"])
+    only = check_str(args, "only")
+    env = {}
+    if only:
+        if not re.fullmatch(r"[0-9A-Za-z_*?.\[\]-]+", only):
+            raise ArgError("only is a shell glob of test names, e.g. scenario-stab*")
+        env["X0X_TESTS"] = only
+    rc, out = run(["sh", "tests/run_tests.sh"], TIMEOUT["tests"], env)
+    # a filtered run builds the simulator for what it chose; that is not one of them unless the filter names it
+    hide = ("host-build",) if only and not fnmatch.fnmatchcase("host-build", only) else ()
+    ok, fail, skip, failed = parse_runner(out, hide)
+    msg = f"tests: {ok} ok, {fail} failed, {skip} skipped" + (f" (only {only})" if only else "")
+    for name in failed:
+        lg = ROOT / "build" / "host" / f"{name}.log"
+        msg += f"\n\n--- {name} ({lg.relative_to(ROOT)}) ---\n"
+        msg += tail(lg.read_text("utf-8", "replace"), 30) if lg.exists() else "(no log)"
+    if only and ok + fail + skip == 0:
+        raise ToolError(msg + f"\n\nno test matches {only!r}")
+    if rc and not failed:
+        msg += "\n\nthe runner failed without a FAIL line:\n" + tail(out, 30)
+    if rc:
+        raise ToolError(msg)
+    return [text(msg)]
+
+
+def t_list_scenarios(args):
+    reject_unknown(args, [])
+    rows = []
+    for p in sorted((ROOT / "tests" / "scenarios").glob("*.x0x")):
+        first = ""
+        for ln in p.read_text("utf-8", "replace").splitlines():
+            if ln.startswith("#"):
+                first = ln.lstrip("# ").strip()
+                break
+        rows.append(f"{p.stem}: {first}")
+    return [text("\n".join(rows))]
+
+
+def script_source(args):
+    """(script text, label) from exactly one of script, path, scenario."""
+    given = [k for k in ("script", "path", "scenario") if args.get(k) is not None]
+    if len(given) != 1:
+        raise ArgError("give exactly one of script, path, scenario")
+    k = given[0]
+    v = check_str(args, k)
+    if k == "script":
+        return v if v.endswith("\n") else v + "\n", "script"
+    if k == "scenario":
+        if not re.fullmatch(r"[0-9A-Za-z_-]+", v):
+            raise ArgError("scenario is a name from list_scenarios")
+        p = ROOT / "tests" / "scenarios" / f"{v}.x0x"
+        if not p.is_file():
+            raise ArgError(f"no scenario {v} (see list_scenarios)")
+        return p.read_text("utf-8"), v
+    p = Path(v).expanduser()
+    if not p.is_absolute():
+        p = ROOT / p
+    if not p.is_file():
+        raise ArgError(f"no such script file: {v}")
+    return p.read_text("utf-8"), p.stem
+
+
+def host_stale():
+    """True when the simulator is missing or older than a source it is built from."""
+    if not HOST.exists():
+        return True
+    t = HOST.stat().st_mtime
+    srcs = [ROOT / "host", ROOT / "firmware", ROOT / "web" / "words"]
+    files = list((ROOT / "tools").glob("gen_*.py"))
+    for d in srcs:
+        for base, dirs, names in os.walk(d):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            files += [Path(base) / n for n in names]
+    return any(f.stat().st_mtime > t for f in files if f.exists())
+
+
+def ensure_host():
+    """The simulator the script runs on is built from the sources as they are now."""
+    if host_stale():
+        rc, out = run(["sh", "host/build_host.sh"], TIMEOUT["host"])
+        if rc:
+            raise ToolError("host build failed:\n" + tail(out, 40))
+
+
+def host_path(outdir, name):
+    """Where the simulator puts FILE: "%s/%s" of the output directory and the name, so an absolute name
+    goes below the directory too (and is not written there at all: its directories are missing)."""
+    return Path(str(outdir) + "/" + name)
+
+
+def script_files(src, outdir):
+    """The wav and shot files a script names (in order), as the simulator would write them in outdir."""
+    wavs, shots = [], []
+    for ln in src.splitlines():
+        w = ln.split()
+        if len(w) >= 2 and not ln.lstrip().startswith("#"):
+            if w[0] == "wav":
+                wavs.append(host_path(outdir, w[1]))
+            elif w[0] == "shot":
+                shots.append(host_path(outdir, w[1]))
+    return wavs, shots
+
+
+def wav_stats(path):
+    """(frames, channels, rate, peak dBFS, RMS dBFS) of a 16-bit WAV."""
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2:
+            raise ToolError(f"{path.name}: not 16-bit")
+        ch, frames, rate = w.getnchannels(), w.getnframes(), w.getframerate()
+        a = array.array("h")
+        a.frombytes(w.readframes(frames))
+        if sys.byteorder == "big":
+            a.byteswap()
+    if not a:
+        return frames, ch, rate, float("-inf"), float("-inf")
+    pk = max(max(a), -min(a)) / 32768.0
+    rms = math.sqrt(sum(x * x for x in a) / len(a)) / 32768.0
+    db = lambda v: 20 * math.log10(v) if v > 0 else float("-inf")
+    return frames, ch, rate, db(pk), db(rms)
+
+
+def simulate(src, label, tool):
+    ensure_host()
+    outdir = new_outdir(tool)
+    sp = outdir / "script.x0x"
+    sp.write_text(src, "utf-8")
+    rc, out = run([str(HOST), str(sp), str(outdir)], TIMEOUT["script"])
+    return outdir, rc, out
+
+
+def t_run_script(args):
+    reject_unknown(args, ["script", "path", "scenario"])
+    src, label = script_source(args)
+    outdir, rc, out = simulate(src, label, "run_script")
+    items = []
+    said = [ln for ln in out.splitlines() if ln.startswith("said")]
+    head = f"{label}: simulator exit {rc}  (files in {outdir.relative_to(ROOT)}/)"
+    parts = [head, "", "stdout:", tail(out, 200)]
+    if said:
+        parts += ["", "said:"] + said
+    mo = outdir / "midi_out.txt"
+    if mo.exists() and mo.stat().st_size:
+        parts += ["", "midi_out.txt:", tail(mo.read_text("utf-8", "replace"), 40)]
+    wavs, shots = script_files(src, outdir)
+    seen = []
+    for w in wavs:
+        if w in seen or not w.exists():
+            continue
+        seen.append(w)
+        fr, ch, rate, pk, rms = wav_stats(w)
+        parts.append(f"\nwav {w.relative_to(ROOT)}: {fr} frames, {ch} ch, {fr / rate:.2f} s, "
+                     f"peak {pk:.1f} dBFS, RMS {rms:.1f} dBFS")
+    items.append(text("\n".join(parts)))
+    last = next((s for s in reversed(shots) if s.exists()), None)
+    if last:
+        items.append({"type": "image", "data": base64.b64encode(last.read_bytes()).decode("ascii"),
+                      "mimeType": "image/png"})
+    if rc:
+        # keep the text, mark the call failed
+        raise ToolError("\n".join(i["text"] for i in items if i["type"] == "text"))
+    return items
+
+
+def read_wav(path):
+    with wave.open(str(path), "rb") as w:
+        return w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes(), w.readframes(w.getnframes())
+
+
+def t_compare_render(args):
+    reject_unknown(args, ["script", "path", "reference_wav"])
+    ref = check_str(args, "reference_wav", True)
+    refp = Path(ref).expanduser()
+    if not refp.is_absolute():
+        refp = ROOT / refp
+    if not refp.is_file():
+        raise ArgError(f"no such reference: {ref}")
+    src, label = script_source({k: v for k, v in args.items() if k != "reference_wav"})
+    if not script_files(src, Path("."))[0]:
+        raise ArgError("the script has no 'wav FILE' line to compare")
+    src = "load 0\n" + src      # the overload guard reads this Mac's own render time: pin it first
+    outdir, rc, out = simulate(src, label, "compare_render")
+    if rc:
+        raise ToolError(f"simulator exit {rc}:\n" + tail(out, 40))
+    mine = script_files(src, outdir)[0][0]
+    if not mine.exists():
+        raise ToolError(f"the script wrote no {mine.name}")
+    a, b = read_wav(mine), read_wav(refp)
+    pre = f"{label} -> {mine.relative_to(ROOT)} vs {refp.name}: "
+    if a[:3] != b[:3]:
+        return [text(pre + f"DIFFERENT FORMAT: this {a[0]} ch {a[1] * 8} bit {a[2]} Hz, reference {b[0]} ch "
+                           f"{b[1] * 8} bit {b[2]} Hz")]
+    if a[4] == b[4]:
+        return [text(pre + f"identical, bit for bit ({a[3]} frames)")]
+    ch, w = a[0], a[1]
+    fsz = ch * w
+    n = min(len(a[4]), len(b[4]))
+    i = next((k for k in range(n) if a[4][k] != b[4][k]), n)
+    frame, c = i // fsz, (i % fsz) // w
+    if i == n:
+        return [text(pre + f"same for the first {n // fsz} frames, then LENGTH differs: this {a[3]} frames, "
+                           f"reference {b[3]}")]
+    s = lambda d: int.from_bytes(d[frame * fsz + c * w: frame * fsz + (c + 1) * w], "little", signed=True)
+    return [text(pre + f"DIFFERENT: first differing sample at frame {frame} ({frame / a[2] * 1000:.2f} ms), "
+                       f"channel {c}: this {s(a[4])}, reference {s(b[4])}; lengths {a[3]} / {b[3]} frames")]
+
+
+def obj(props, required=()):
+    return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
+
+
+S = {"type": "string"}
+TOOLS = {
+    "build_host": (t_build_host, "Build the host simulator (build/host/x0x_host).", obj({})),
+    "build_firmware": (t_build_firmware,
+                       "Build the firmware (./build.sh, needs Docker and the JieLi toolchain; PYTHON from the "
+                       "environment). Returns the image / RAM / pool line, or the error tail. release (e.g. 1.6) "
+                       "makes a release package.", obj({"release": S})),
+    "run_tests": (t_run_tests,
+                  "Run tests/run_tests.sh. only is a shell glob of test names (e.g. scenario-stab*). Returns "
+                  "ok / failed / skipped counts and the tail of each failing log.", obj({"only": S})),
+    "list_scenarios": (t_list_scenarios, "List tests/scenarios/*.x0x with their first comment line.", obj({})),
+    "run_script": (t_run_script,
+                   "Run a simulator script (give exactly one of script text, path, or scenario name). Returns "
+                   "stdout, said lines, midi_out.txt, the last screenshot as an image and the WAVs' peak and "
+                   "RMS. Files go to build/mcp/.", obj({"script": S, "path": S, "scenario": S})),
+    "compare_render": (t_compare_render,
+                       "Render a script (with 'load 0' put first) and compare its first WAV with reference_wav: "
+                       "identical bit for bit, or the first differing sample.",
+                       obj({"script": S, "path": S, "reference_wav": S}, ["reference_wav"])),
+}
+
+
+# ------------------------------------------------------------------ JSON-RPC ---
+def rpc_error(rid, code, msg):
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": msg}}
+
+
+def handle(msg):
+    """The reply to one message, or None (a notification)."""
+    if not isinstance(msg, dict) or "method" not in msg:
+        return rpc_error(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid request")
+    rid, method, params = msg.get("id"), msg["method"], msg.get("params")
+    if "id" not in msg:
+        return None
+    if not isinstance(method, str):
+        return rpc_error(rid, -32600, "method must be a string")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return rpc_error(rid, -32602, "params must be an object")
+    if method == "initialize":
+        pv = params.get("protocolVersion")
+        return {"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": pv if isinstance(pv, str) and pv else DEFAULT_PROTOCOL,
+            "capabilities": {"tools": {}}, "serverInfo": {"name": "x0x", "version": "1"}}}
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": rid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": [
+            {"name": n, "description": d, "inputSchema": s} for n, (_, d, s) in TOOLS.items()]}}
+    if method == "tools/call":
+        name = params.get("name")
+        if not isinstance(name, str) or name not in TOOLS:
+            return rpc_error(rid, -32602, f"unknown tool: {name}")
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            return rpc_error(rid, -32602, "arguments must be an object")
+        try:
+            content, err = TOOLS[name][0](args), False
+        except ArgError as ex:
+            return rpc_error(rid, -32602, f"{name}: {ex}")
+        except ToolError as ex:
+            content, err = [text(str(ex))], True
+        except Exception as ex:  # a bug here must not kill the server
+            log("tool crashed:", repr(ex))
+            content, err = [text(f"{name} crashed: {ex!r}")], True
+        return {"jsonrpc": "2.0", "id": rid, "result": {"content": content, "isError": err}}
+    return rpc_error(rid, -32601, f"method not found: {method}")
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            reply = rpc_error(None, -32700, "parse error")
+        else:
+            try:
+                reply = handle(msg)
+            except Exception as ex:        # one bad message must not end the server
+                log("handle crashed:", repr(ex))
+                reply = rpc_error(msg.get("id") if isinstance(msg, dict) else None, -32603, f"internal error: {ex!r}")
+        if reply is not None:
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

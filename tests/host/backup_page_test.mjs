@@ -61,14 +61,14 @@ const access1 = { inputs: new Map([["i", { name: "X0X FM-1", state: "connected",
   const link = new ReplayLink(tr.runs.restore);
   let asked = 0;
   const dev = await PB.find(access1, () => link);
-  const code = await PB.restore(dev.link, img, (w) => { if (w === "ask") asked++; });
+  const code = await PB.restore(dev, img, (w) => { if (w === "ask") asked++; });
   check(!link.bad && link.done, `restore: every message as x0x_backup.py's (${tr.runs.restore.length})` + (link.bad ? ": " + link.bad : ""));
   check(code === 0 && asked === 1, "restore: done, the FM-1's question passed on once");
 }
 {
   const link = new ReplayLink(tr.runs.restore_playing);
   const dev = await PB.find(access1, () => link);
-  const code = await PB.restore(dev.link, img);
+  const code = await PB.restore(dev, img);
   check(!link.bad && link.done && code === PB.PLAYING, "restore while playing: STOP FIRST, as the tool");
 }
 
@@ -81,7 +81,7 @@ function devFrame(cmd, body) {                                  // backup.c's bu
 }
 class FakeX0X {
   constructor(image, o = {}) {
-    Object.assign(this, { image, identity: "FM-1_9001008", playing: false, answer: true, stallAfter: null, dropFrame: null }, o);
+    Object.assign(this, { image, identity: "FM-1_8010500", playing: false, answer: true, stallAfter: null, dropFrame: null }, o);
     this.req = null; this.asked = 0; this.reads = 0; this.q = []; this.lost = false;
   }
   // the Link the page gets
@@ -172,18 +172,18 @@ const err = async (p) => { try { await p; return null; } catch (e) { return e; }
   const r = await PB.backup((await connect(dev)).link);
   check(same(r.image, img), "simulated X0X: backup byte for byte");
   const back = new FakeX0X(other);
-  const code = await PB.restore((await connect(back)).link, r.image);
+  const code = await PB.restore(await connect(back), r.image);
   check(code === 0 && same(back.image, img) && back.asked === 1, "simulated X0X: restore, the device holds the backup byte for byte");
   check(back.req[0] === img.length && back.req[1] === PB.crc32(img), "... the request: its size and CRC-32");
 }
 {
   const dev = new FakeX0X(other, { playing: true });
-  const code = await PB.restore((await connect(dev)).link, img);
+  const code = await PB.restore(await connect(dev), img);
   check(code === PB.PLAYING && same(dev.image, other), "playing: STOP FIRST, nothing changed");
 }
 {
   const dev = new FakeX0X(other, { answer: false });
-  const code = await PB.restore((await connect(dev)).link, img);
+  const code = await PB.restore(await connect(dev), img);
   check(code === PB.DECLINED && same(dev.image, other) && dev.asked === 1, "HOME on the FM-1: not restored, nothing changed");
 }
 {
@@ -191,7 +191,7 @@ const err = async (p) => { try { await p; return null; } catch (e) { return e; }
   let e = null; try { PB.parse(bad); } catch (x) { e = x; }
   check(e && /damaged/.test(e.message), "a damaged file: refused (" + (e && e.message) + ")");
   const dev = new FakeX0X(other);
-  const e2 = await err(PB.restore((await connect(dev)).link, bad));
+  const e2 = await err(PB.restore(await connect(dev), bad));
   check(e2 && dev.req === null && same(dev.image, other), "... nothing sent");
 }
 for (const [what, magic, ver, want] of [["another version (2)", PB.MAGIC, 2, /another version of X0X/],
@@ -204,7 +204,7 @@ for (const [what, magic, ver, want] of [["another version (2)", PB.MAGIC, 2, /an
   let e = null; try { PB.parse(old); } catch (x) { e = x; }
   check(e && want.test(e.message), `${what}: refused, said so (${e && e.message})`);
   const dev = new FakeX0X(other);
-  await err(PB.restore((await connect(dev)).link, old));
+  await err(PB.restore(await connect(dev), old));
   check(dev.req === null && same(dev.image, other), "... nothing sent");
 }
 check(PB.VERSION === 1 && (img[4] | img[5] << 8) === 1, "the device's backups: version 1");
@@ -218,21 +218,55 @@ check(PB.VERSION === 1 && (img[4] | img[5] << 8) === 1, "the device's backups: v
   check(e && e.code === "model" && /not X0X/.test(e.message), "not X0X (Polly's identity): refused");
 }
 {
-  const dev = new FakeX0X(img, { identity: "FM-1_9010200", newOta: true });
+  const dev = new FakeX0X(img, { identity: "FM-1_8010500", newOta: true });
   const c = await connect(dev);
-  check(c && c.id === "FM-1_9010200" && dev.hsFull === 1,
-        "an X0X that answers FM-1_901 to the plain query (M-UPGRADE 3.11): its whole identity asked with 01");
+  check(c && c.id === "FM-1_8010500" && dev.hsFull === 1,
+        "an X0X that answers FM-1_801 to the plain query (M-UPGRADE 3.11): its whole identity asked with 01");
   c.link.close();
 }
 {
   const dev = new FakeX0X(other, { stallAfter: 5 });
-  const e = await err(PB.restore((await connect(dev)).link, img));
+  const e = await err(PB.restore(await connect(dev), img));
   check(e && e.code === "stopped" && same(dev.image, other), "X0X stops asking: stopped, nothing changed");
 }
 {
   const dev = new FakeX0X(img, { dropFrame: 3 });
   const e = await err(PB.backup((await connect(dev)).link));
   check(e && e.code === "lost", "a backup frame lost on the way: said, nothing saved");
+}
+// ---- the data formats, as tools/x0x_backup.py's (1.4 saved format 1, 1.5 format 2: the device's image)
+const restamped = (fmt, only = null) => {                      // the sound's and the stream's format words set
+  const o = img.slice();
+  let pos = 16;
+  for (let i = 0; i < PB.NOBJ; i++) {
+    const obj = o[pos] | o[pos + 1] << 8, ln = o[pos + 2] | o[pos + 3] << 8;
+    if (obj && ln && (!only || only.includes(obj))) o.set(le32(fmt), pos + 8);
+    o.set(le32(PB.crc32(o.subarray(pos + 8, pos + 8 + ln))), pos + 4);
+    pos += 8 + ln;
+  }
+  o.set(le32(PB.crc32(o.subarray(0, o.length - 4))), o.length - 4);
+  return o;
+};
+check(PB.describe(PB.parse(img).objs) === "Data format 2: it restores into X0X 1.5 and later.", "the device's image: data format 2");
+check(/format 1: it restores into X0X 1\.4\.x only/.test(PB.describe(PB.parse(restamped(1)).objs)), "a 1.4 backup: 1.4.x only");
+for (const [what, file, identity, want] of [["a 1.4 backup into 1.5", restamped(1), "FM-1_8010500", /data format 1/],
+                                            ["a 1.5 backup into 1.4.1", img, "FM-1_8010401", /runs 1\.4\.1, data format 1/],
+                                            ["a restore into a dev build", img, "FM-1_800", /dev build/],
+                                            ["mixed data formats", restamped(1, [1]), "FM-1_8010500", /mixes data formats \(1, 2\)/],
+                                            ["a data format of the future", restamped(9), "FM-1_8010500", /doesn't know/]]) {
+  const dev = new FakeX0X(other, { identity });
+  const e = await err(PB.restore(await connect(dev), file));
+  check(e && want.test(e.message) && dev.req === null && same(dev.image, other), `${what}: refused, nothing sent`);
+}
+{
+  const dev = new FakeX0X(other, { identity: "FM-1_8010401" });
+  const code = await PB.restore(await connect(dev), restamped(1));
+  check(code === 0 && same(dev.image, restamped(1)), "a 1.4 backup into 1.4.1: restored");
+}
+for (const [what, identity, want] of [["X0X's own release", "FM-1_9001008", /X0X's own release/],
+                                      ["our 1.3.2", "FM-1_8010302", /needs 1\.4 or later/]]) {
+  const e = await err(connect(new FakeX0X(img, { identity })));
+  check(e && e.code === "model" && want.test(e.message), `${what}: refused`);
 }
 {
   const empty = { inputs: new Map(), outputs: new Map() };

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Sequencer and TB-3PO tests on the host: event times to the sample, 303 gate / slide /
- * tie semantics, swing, rates, polymeter, pattern cue + chain, external clock, MIDI clock
- * out, the break clock, and TB-3PO lines identical to schwung-tb3po's for the same seed. */
+ * tie semantics, swing, rates, the 16-step bar, polymeter, pattern cue + chain, external clock, MIDI clock
+ * out, and TB-3PO lines identical to schwung-tb3po's for the same seed. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +12,7 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 /* ---- event log */
-enum { E_DRUM, E_ON, E_OFF, E_BRK, E_BRKSTOP, E_MIDI };
+enum { E_MARK, E_ON, E_OFF, E_MIDI };
 typedef struct { uint32_t t; int kind, a, b, c, d; } ev_t;
 static ev_t evs[100000];
 static int nev;
@@ -22,16 +22,34 @@ static void log_ev(int k, int a, int b, int c, int d)
     if (nev < (int)(sizeof evs / sizeof evs[0]))
         evs[nev++] = (ev_t){now, k, a, b, c, d};
 }
-static int s_drum(void *x, int k, int v, float vel) { (void)x; log_ev(E_DRUM, k * 100 + v, (int)(vel * 127.0f + 0.5f), 0, 0); return 1; }
-static void s_on(void *x, int p, int n, int acc, int sl) { (void)x; log_ev(E_ON, p, n, acc, sl); }
-static void s_off(void *x, int p) { (void)x; log_ev(E_OFF, p, 0, 0, 0); }
-static void s_brk(void *x, int s16, int bar, float spb, int en) { (void)x; log_ev(E_BRK, s16, bar, (int)spb, en); }
-static void s_brkstop(void *x) { (void)x; log_ev(E_BRKSTOP, 0, 0, 0, 0); }
+/* Most cases need a second part that only marks time and tells which pattern plays: 303 B, its note
+ * MARK_NOTE + v logged as E_MARK v. 303 A's notes are the events under test. */
+#define MARK 1
+#define MARK_NOTE 40
+static int s_on(void *x, int p, int n, int acc, int sl)
+{
+    (void)x;
+    if (p == MARK)
+        log_ev(E_MARK, n - MARK_NOTE, 0, 0, 0);
+    else
+        log_ev(E_ON, p, n, acc, sl);
+    return 1;
+}
+static void s_off(void *x, int p) { (void)x; if (p != MARK) log_ev(E_OFF, p, 0, 0, 0); }
 static void s_midi(void *x, uint8_t st, uint8_t d1, uint8_t d2) { (void)x; log_ev(E_MIDI, st, d1, d2, 0); }
-static const seq_sink_t SINK = {s_drum, s_on, s_off, s_brk, s_brkstop, s_midi, 0, 0};
+static const seq_sink_t SINK = {s_on, s_off, s_midi, 0, 0};
 
 static seq_t S;
 static pattern_t P[NPAT];
+
+/* pattern i's marker v on the steps of mask (steps 1-32) */
+static void mark(int i, int v, uint32_t mask)
+{
+    int k;
+    for (k = 0; k < 32; k++)
+        if (mask >> k & 1u)
+            P[i].part[MARK].step[k] = (bstep_t){(uint8_t)(MARK_NOTE + v), G_NOTE};
+}
 
 /* render like the engine: block of 256, split at events */
 static void run(uint32_t samples)
@@ -69,32 +87,49 @@ static int find(int kind, int a, int from)
     return -1;
 }
 
-static void test_drum_timing(void)
+static void test_step_timing(void)
 {
     int i, k, n = 0;
     double step = 44100.0 * 60.0 / 120.0 / 4.0;      /* 5512.5 samples */
     reset();
     S.bpm = 120.0f;
-    for (i = 0; i < 16; i += 4)
-        P[0].drum[0].hit[0][0] |= 1u << i;                 /* BD on the quarters */
-    P[0].drum[0].hit[7][0] = 0xAAAAu;                      /* CH on the off-16ths */
-    P[0].drum[0].accent[0] = 1u;                           /* accent on step 1 */
+    mark(0, 0, 0x1111u);                             /* marker 0 on the quarters */
+    mark(0, 7, 0xAAAAu);                             /* marker 7 on the off-16ths */
     seq_start(&S);
     run(44100 * 4 - 1);                              /* 2 bars, not the downbeat of the 3rd */
-    for (i = 0, k = 0; (i = find(E_DRUM, 0, i)) >= 0; i++, k++) {
+    for (i = 0, k = 0; (i = find(E_MARK, 0, i)) >= 0; i++, k++) {
         double want = k * 4 * step;
-        CHECK(abs((int)evs[i].t - (int)(want + 0.5)) <= 1, "BD %d at %u, want %.1f", k, evs[i].t, want);
-        if (k % 4 == 0)
-            CHECK(evs[i].b == 127, "BD %d accented vel %d", k, evs[i].b);
-        else
-            CHECK(evs[i].b == 88, "BD %d vel %d, want 88", k, evs[i].b);
+        CHECK(abs((int)evs[i].t - (int)(want + 0.5)) <= 1, "quarter %d at %u, want %.1f", k, evs[i].t, want);
         n++;
     }
-    CHECK(n == 8, "BD hits %d, want 8 in 2 bars", n);
-    for (i = 0, k = 0; (i = find(E_DRUM, 7, i)) >= 0; i++, k++)
-        CHECK(abs((int)evs[i].t - (int)((2 * k + 1) * step + 0.5)) <= 1, "CH %d at %u", k, evs[i].t);
-    CHECK(k == 16, "CH hits %d", k);
-    printf("  drum timing: %d BD, %d CH on the sample\n", n, k);
+    CHECK(n == 8, "quarters %d, want 8 in 2 bars", n);
+    for (i = 0, k = 0; (i = find(E_MARK, 7, i)) >= 0; i++, k++)
+        CHECK(abs((int)evs[i].t - (int)((2 * k + 1) * step + 0.5)) <= 1, "off-16th %d at %u", k, evs[i].t);
+    CHECK(k == 16, "off-16ths %d", k);
+    printf("  step timing: %d quarters, %d off-16ths on the sample\n", n, k);
+}
+
+/* the bar is 16 steps whatever the parts' lengths: a cue lands on it, not on a part's own wrap */
+static void test_bar_is_16(void)
+{
+    static const int LEN[3] = {3, 12, 32};
+    double step = 44100.0 * 60.0 / 120.0 / 4.0;
+    int i, k;
+    for (k = 0; k < 3; k++) {
+        reset();
+        S.bpm = 120.0f;
+        P[0].part[0].len = P[0].part[MARK].len = (uint8_t)LEN[k];
+        mark(1, 2, 1u);                                      /* pattern 2's marker on its step 1 */
+        seq_start(&S);
+        run((uint32_t)(step * 5));
+        seq_cue(&S, 1);
+        run((uint32_t)(step * 14));
+        i = find(E_MARK, 2, 0);
+        CHECK(i >= 0 && abs((int)evs[i].t - (int)(16 * step + 0.5)) <= 1, "%d-step lines: the cue on the bar (%u)",
+              LEN[k], i >= 0 ? evs[i].t : 0);
+        CHECK(S.ppat[TRK_BAR] == 1, "%d-step lines: the bar switched too", LEN[k]);
+    }
+    printf("  the bar: 16 steps whatever the parts' lengths: checked\n");
 }
 
 static void test_swing_and_rates(void)
@@ -104,10 +139,10 @@ static void test_swing_and_rates(void)
     reset();
     S.bpm = 120.0f;
     P[0].swing = 100;                                /* 75 %: odd 16ths half a step late */
-    P[0].drum[0].hit[7][0] = 0xFFFFu;
+    mark(0, 7, 0xFFFFu);
     seq_start(&S);
     run(44100 * 2);
-    for (i = 0, k = 0; (i = find(E_DRUM, 7, i)) >= 0 && k < 16; i++, k++) {
+    for (i = 0, k = 0; (i = find(E_MARK, 7, i)) >= 0 && k < 16; i++, k++) {
         double want = k * step + ((k & 1) ? 0.5 * step : 0.0);
         CHECK(abs((int)evs[i].t - (int)(want + 0.5)) <= 1, "swung CH %d at %u want %.1f", k, evs[i].t, want);
     }
@@ -115,30 +150,30 @@ static void test_swing_and_rates(void)
     reset();
     S.bpm = 120.0f;
     P[0].swing = 100;
-    P[0].drum[0].rate = RATE_16T;
-    P[0].drum[0].len = 12;
-    P[0].drum[0].hit[7][0] = 0xFFFu;
+    P[0].part[MARK].rate = RATE_16T;
+    P[0].part[MARK].len = 12;
+    mark(0, 7, 0xFFFu);
     seq_start(&S);
     run(44100);
-    for (i = 0, k = 0; (i = find(E_DRUM, 7, i)) >= 0 && k < 12; i++, k++) {
+    for (i = 0, k = 0; (i = find(E_MARK, 7, i)) >= 0 && k < 12; i++, k++) {
         double want = k * 44100.0 * 60.0 / 120.0 / 6.0;
         CHECK(abs((int)evs[i].t - (int)(want + 0.5)) <= 1, "triplet %d at %u want %.1f", k, evs[i].t, want);
     }
     printf("  swing 75%%, 1/16T unswung: checked\n");
 }
 
-/* Set up the swing tests' parts: the 909's closed hat on every step, and 303 A playing in direction dir
+/* Set up the swing tests' parts: the bar's closed hat on every step, and 303 A playing in direction dir
  * at length len, each step's note 36 + its position, so that a note event tells where it was. Both parts
  * play at the same rate (RATE_*). */
 static void swing_setup(int dir, int len, int rate)
 {
-    bpart_t *b = &P[0].bass[0];
+    bpart_t *b = &P[0].part[0];
     int s;
     reset();
     S.bpm = 120.0f;
     P[0].swing = 100;
-    P[0].drum[0].rate = (uint8_t)rate;
-    P[0].drum[0].hit[7][0] = 0xFFFFu;
+    P[0].part[MARK].rate = (uint8_t)rate;
+    mark(0, 7, 0xFFFFu);
     b->rate = (uint8_t)rate;
     b->len = (uint8_t)len;
     b->dir = (uint8_t)dir;
@@ -147,7 +182,7 @@ static void swing_setup(int dir, int len, int rate)
 }
 
 /* Return whether a part's k-th step since the start, at position pos, is an odd one in the order it plays
- * them: the 909's and a forward or ping-pong 303's by position, a reverse 303's counted from where it
+ * them: the bar's and a forward or ping-pong 303's by position, a reverse 303's counted from where it
  * starts (its last step), a random one's by count. */
 static int odd_step(int is303, int dir, int len, int pos, int k)
 {
@@ -189,7 +224,7 @@ static void clock_ticks(int n, uint32_t per_tick)
 
 /* Check that turning the swing while playing never moves a part off its grid.
  *
- * Play the 909 and 303 A at 16ths and at 32nds, the 303 in every direction and at lengths 16, 7 and 3,
+ * Play the bar and 303 A at 16ths and at 32nds, the 303 in every direction and at lengths 16, 7 and 3,
  * changing the swing 60 times at pseudo-random moments (from a fixed seed, so every run is the same).
  * Every step must land on its grid slot, late by the swing in force when it was scheduled (at the step
  * before) if it is an odd one in play order, else on its slot. A step scheduled within a sample of a
@@ -222,10 +257,10 @@ static void test_swing_grid(void)
                     cs[n++] = P[0].swing;
                 }
 
-                /* Check that each step of the 909's hats, then of 303 A's notes, lands on its slot plus its
+                /* Check that each step of the bar's hats, then of 303 A's notes, lands on its slot plus its
                  * swing. */
                 for (part = 0; part < 2; part++) {
-                    int kind = part ? E_ON : E_DRUM, a = part ? 0 : 7, i, k, prev = -1, bad = 0;
+                    int kind = part ? E_ON : E_MARK, a = part ? 0 : 7, i, k, prev = -1, bad = 0;
                     for (i = 0, k = 0; (i = find(kind, a, i)) >= 0; prev = i++, k++) {
                         int pos = part ? evs[i].b - 36 : k % 16, sw = k ? swing_at(ct, cs, n, evs[prev].t) : 0;
                         double want;
@@ -235,7 +270,7 @@ static void test_swing_grid(void)
                         nchecked++;
                         if (!bad && abs((int)evs[i].t - (int)(want + 0.5)) > 1) {   /* (report a part's first miss only) */
                             CHECK(0, "%s rate %d dir %d len %d: step %d (pos %d) at %u, want %.1f",
-                                  part ? "303" : "909", rate, dir, len, k, pos, evs[i].t, want);
+                                  part ? "303 A" : "303 B", rate, dir, len, k, pos, evs[i].t, want);
                             bad = 1;
                         }
                     }
@@ -250,7 +285,7 @@ static void test_swing_grid(void)
  * the order its part plays them, and that a swing changed while a late step is pending moves only the
  * steps armed after it.
  *
- * Follow a steady clock of about 120 BPM for two bars, playing the 909 and 303 A at 16ths, 32nds and 16th
+ * Follow a steady clock of about 120 BPM for two bars, playing the bar and 303 A at 16ths, 32nds and 16th
  * triplets (which never swing), the 303 in every direction and at lengths 16 and 7. A reverse 303 counts
  * its odd steps from where it starts and a random one by count, as on the internal clock. */
 static void test_swing_ext(void)
@@ -287,10 +322,10 @@ static void test_swing_ext(void)
                 }
                 CHECK(S.ext == 1, "rate %d dir %d len %d: following the external clock", rate, dir, len);
 
-                /* Check that each step of the 909's hats, then of 303 A's notes, lands on its tick plus the
+                /* Check that each step of the bar's hats, then of 303 A's notes, lands on its tick plus the
                  * swing in force at that tick. */
                 for (part = 0; part < 2; part++) {
-                    int kind = part ? E_ON : E_DRUM, a = part ? 0 : 7, k, bad = 0;
+                    int kind = part ? E_ON : E_MARK, a = part ? 0 : 7, k, bad = 0;
                     for (i = 0, k = 0; (i = find(kind, a, i)) >= 0; i++, k++) {
                         int pos = part ? evs[i].b - 36 : k % 16, sw = k * tps <= change ? 100 : 30;
                         int late = rate != RATE_16T && odd_step(part, dir, len, pos, k);
@@ -299,7 +334,7 @@ static void test_swing_ext(void)
                         nchecked++;
                         if (!bad && abs((int)evs[i].t - (int)(want + 0.5)) > 1) {   /* (report a part's first miss only) */
                             CHECK(0, "ext %s rate %d dir %d len %d: step %d (pos %d) at %u, want %.1f",
-                                  part ? "303" : "909", rate, dir, len, k, pos, evs[i].t, want);
+                                  part ? "303 A" : "303 B", rate, dir, len, k, pos, evs[i].t, want);
                             bad = 1;
                         }
                     }
@@ -313,7 +348,7 @@ static void test_swing_ext(void)
 /* Check that Continue resumes on the grid, on either clock: the step it resumes on plays late by the
  * swing if it is an odd one, and the steps after it keep the grid from there.
  *
- * Play the 909 and 303 A, the 303 in every direction and at lengths 16 and 7, stop after 5 steps (so
+ * Play the bar and 303 A, the 303 in every direction and at lengths 16 and 7, stop after 5 steps (so
  * that the step resumed on is odd) or after 6 (even), and continue a moment later. */
 static void test_swing_continue(void)
 {
@@ -356,10 +391,10 @@ static void test_swing_continue(void)
                         run(44100 * 2 - 1);                      /* (not the next bar's first step) */
                     L = ext ? S.ext_period * 6u : seq_step_q8(&S, RATE_16);
 
-                    /* Check that each step of the 909's hats, then of 303 A's notes, lands on its slot (counted
+                    /* Check that each step of the bar's hats, then of 303 A's notes, lands on its slot (counted
                      * from the Continue) plus its swing. */
                     for (part = 0; part < 2; part++) {
-                        int kind = part ? E_ON : E_DRUM, a = part ? 0 : 7, i, k, bad = 0;
+                        int kind = part ? E_ON : E_MARK, a = part ? 0 : 7, i, k, bad = 0;
                         for (i = 0, k = played; (i = find(kind, a, i)) >= 0; i++, k++) {
                             int pos = part ? evs[i].b - 36 : k % 16;
                             double want = t_cont + (k - played) * step +
@@ -367,13 +402,13 @@ static void test_swing_continue(void)
                             nchecked++;
                             if (!bad && abs((int)evs[i].t - (int)(want + 0.5)) > 1) {   /* (report a part's first miss only) */
                                 CHECK(0, "%s continue %s dir %d len %d after %d: step %d (pos %d) at %u, want %.1f",
-                                      ext ? "ext" : "int", part ? "303" : "909", dir, len, played, k, pos,
+                                      ext ? "ext" : "int", part ? "303 A" : "303 B", dir, len, played, k, pos,
                                       evs[i].t, want);
                                 bad = 1;
                             }
                         }
                         CHECK(k - played == 16, "%s continue %s dir %d len %d after %d: %d steps in the bar, want 16",
-                              ext ? "ext" : "int", part ? "303" : "909", dir, len, played, k - played);
+                              ext ? "ext" : "int", part ? "303 A" : "303 B", dir, len, played, k - played);
                     }
                 }
     printf("  Continue on either clock, every direction, lengths 16/7, odd and even: %d steps on the grid\n",
@@ -387,7 +422,7 @@ static void test_303(void)
     double step = 44100.0 * 60.0 / 120.0 / 4.0;
     reset();
     S.bpm = 120.0f;
-    b = &P[0].bass[0];
+    b = &P[0].part[0];
     b->len = 8;
     b->step[0] = (bstep_t){36, G_NOTE};                       /* plain: off at half step */
     b->step[1] = (bstep_t){38, G_NOTE | BS_SLIDE};            /* slides into step 2 */
@@ -420,10 +455,10 @@ static void test_polymeter_cue_chain(void)
     double step = 44100.0 * 60.0 / 120.0 / 4.0;
     reset();
     S.bpm = 120.0f;
-    P[0].bass[0].len = 3;
-    P[0].bass[0].step[0] = (bstep_t){36, G_NOTE};
-    P[0].drum[0].hit[0][0] = 1u;
-    P[1].drum[0].hit[1][0] = 1u;                                    /* SD only in pattern 2 */
+    P[0].part[0].len = 3;
+    P[0].part[0].step[0] = (bstep_t){36, G_NOTE};
+    mark(0, 0, 1u);
+    mark(1, 1, 1u);                                    /* SD only in pattern 2 */
     seq_start(&S);
     run((uint32_t)(step * 15) - 1);                         /* not the note due exactly at step 15 */
     for (i = 0, n = 0; (i = find(E_ON, 0, i)) >= 0; i++, n++)
@@ -432,9 +467,9 @@ static void test_polymeter_cue_chain(void)
     seq_cue(&S, 1);
     nev = 0;
     run((uint32_t)(step * 17));                               /* to the bar line and one more */
-    i = find(E_DRUM, 1, 0);
+    i = find(E_MARK, 1, 0);
     CHECK(i >= 0 && abs((int)evs[i].t - (int)(16 * step + 0.5)) <= 1, "cued pattern starts on the bar (%u)", i >= 0 ? evs[i].t : 0);
-    CHECK(S.ppat[0] == 1 && S.ppat[4] == 1, "now playing pattern 2");
+    CHECK(S.ppat[0] == 1 && S.ppat[NTRACKS - 1] == 1, "now playing pattern 2");
     i = find(E_ON, 0, 0);
     /* pattern 2's 303 A line is empty: no notes after the switch */
     for (n = 0; (i = find(E_ON, 0, i < 0 ? 0 : i)) >= 0; i++)
@@ -445,7 +480,7 @@ static void test_polymeter_cue_chain(void)
     reset();
     S.bpm = 120.0f;
     for (i = 0; i < NPAT; i++)
-        P[i].drum[0].hit[0][0] = 1u;
+        mark(i, 0, 1u);
     for (i = 0; i < NTRACKS; i++)
         S.ppat[i] = 3;
     seq_chain(&S, 3, 5);
@@ -461,20 +496,20 @@ static void test_polymeter_cue_chain(void)
     printf("  polymeter, cue on the bar, chain 4-6: checked\n");
 }
 
-/* seq_sync (a tap): every part to the 909's nearest quarter, its step fired now, the beat counted
+/* seq_sync (a tap): every part to the bar's nearest quarter, its step fired now, the beat counted
  * from there. Late (first half): back, and at the bar's start no bar end (a cue waits for the real
  * one). Early (second half): on, the steps between unplayed; before the bar line the bar ends now. */
 static void sync_at(double steps)
 {
     reset();
     S.bpm = 120.0f;
-    P[0].drum[0].hit[0][0] = 1u << 4 | 1u << 8;            /* BD on steps 5 and 9, SD on 7, LT on 1 */
-    P[0].drum[0].hit[1][0] = 1u << 6;
-    P[0].drum[0].hit[2][0] = 1u;
-    P[1].drum[0].hit[3][0] = 1u;                            /* pattern 2: MT on 1 */
-    P[0].bass[0].len = 3;                                   /* a 3-step 303: notes 36 and 48 on its steps 2, 3 */
-    P[0].bass[0].step[1] = (bstep_t){36, G_NOTE};
-    P[0].bass[0].step[2] = (bstep_t){48, G_NOTE};
+    mark(0, 0, 1u << 4 | 1u << 8);            /* BD on steps 5 and 9, SD on 7, LT on 1 */
+    mark(0, 1, 1u << 6);
+    mark(0, 2, 1u);
+    mark(1, 3, 1u);                            /* pattern 2: MT on 1 */
+    P[0].part[0].len = 3;                                   /* a 3-step 303: notes 36 and 48 on its steps 2, 3 */
+    P[0].part[0].step[1] = (bstep_t){36, G_NOTE};
+    P[0].part[0].step[2] = (bstep_t){48, G_NOTE};
     seq_start(&S);
     run((uint32_t)(44100.0 * 60.0 / 120.0 / 4.0 * steps));
 }
@@ -495,12 +530,12 @@ static void test_sync(void)
     t0 = now;
     seq_sync(&S);
     run(16);
-    CHECK(at_once(E_DRUM, 0, t0), "late sync: BD (step 5) again at once");
-    CHECK(S.t[TRK_DRUM].pos == 4, "late sync: the 909 on step 5 (pos %d)", S.t[TRK_DRUM].pos);
+    CHECK(at_once(E_MARK, 0, t0), "late sync: BD (step 5) again at once");
+    CHECK(S.t[TRK_BAR].pos == 4, "late sync: the bar on step 5 (pos %d)", S.t[TRK_BAR].pos);
     i = find(E_ON, 0, 0);                                   /* the 303 on its step 3, 1 back = step 2 */
     CHECK(i >= 0 && evs[i].t == t0 && evs[i].b == 36, "late sync: the 303 went back as far");
     run((uint32_t)(step * 3));
-    i = find(E_DRUM, 1, 0);
+    i = find(E_MARK, 1, 0);
     CHECK(i >= 0 && abs((int)evs[i].t - (int)(t0 + 2 * step + 0.5)) <= 1, "late sync: SD two steps after the tap (%u)",
           i >= 0 ? evs[i].t : 0);
     sync_at(6.5);                                           /* early: in step 7, the next quarter at 9 */
@@ -508,11 +543,11 @@ static void test_sync(void)
     t0 = now;
     seq_sync(&S);
     run(16);
-    CHECK(at_once(E_DRUM, 0, t0), "early sync: BD (step 9) at once");
-    CHECK(S.t[TRK_DRUM].pos == 8, "early sync: the 909 on step 9 (pos %d)", S.t[TRK_DRUM].pos);
+    CHECK(at_once(E_MARK, 0, t0), "early sync: BD (step 9) at once");
+    CHECK(S.t[TRK_BAR].pos == 8, "early sync: the bar on step 9 (pos %d)", S.t[TRK_BAR].pos);
     i = find(E_ON, 0, 0);                                   /* the 303 on its step 1, on 2 = step 3 */
     CHECK(i >= 0 && evs[i].t == t0 && evs[i].b == 48, "early sync: the 303 went on as far");
-    CHECK(find(E_DRUM, 1, 0) < 0, "early sync: SD (step 7) left out");
+    CHECK(find(E_MARK, 1, 0) < 0, "early sync: SD (step 7) left out");
     /* late, in the bar's first quarter: step 1 again, a start not a wrap: the cue waits for the bar */
     sync_at(17.5);
     seq_cue(&S, 1);
@@ -520,10 +555,10 @@ static void test_sync(void)
     t0 = now;
     seq_sync(&S);
     run(16);
-    CHECK(at_once(E_DRUM, 2, t0), "late sync on the bar: LT (step 1) again at once");
-    CHECK(S.ppat[0] == 0 && find(E_DRUM, 3, 0) < 0, "late sync on the bar: no bar end, the cue waits");
+    CHECK(at_once(E_MARK, 2, t0), "late sync on the bar: LT (step 1) again at once");
+    CHECK(S.ppat[0] == 0 && find(E_MARK, 3, 0) < 0, "late sync on the bar: no bar end, the cue waits");
     run((uint32_t)(step * 16));
-    i = find(E_DRUM, 3, 0);
+    i = find(E_MARK, 3, 0);
     CHECK(i >= 0 && abs((int)evs[i].t - (int)(t0 + 16 * step + 0.5)) <= 1, "the cue on the next bar, 16 steps on (%u)",
           i >= 0 ? evs[i].t : 0);
     /* early, before the bar line: the bar ends now, the cue with it */
@@ -533,23 +568,13 @@ static void test_sync(void)
     t0 = now;
     seq_sync(&S);
     run(16);
-    CHECK(at_once(E_DRUM, 3, t0) && S.ppat[0] == 1, "early sync before the bar: the cued pattern at once");
-    /* a 909 of 14 steps: its last quarter is 13-14, so half a step before the bar line is early: it ends now */
-    sync_at(0);
-    P[0].drum[0].len = 14;
-    run((uint32_t)(step * 13.5));
-    nev = 0;
-    t0 = now;
-    seq_sync(&S);
-    run(16);
-    CHECK(at_once(E_DRUM, 2, t0) && S.t[TRK_DRUM].pos == 0, "early sync, short bar: step 1 at once (pos %d)",
-          S.t[TRK_DRUM].pos);
-    /* swung: the tap is the grid. The pending step (8, odd) was due late; the sync puts the 909 on step 9
+    CHECK(at_once(E_MARK, 3, t0) && S.ppat[0] == 1, "early sync before the bar: the cued pattern at once");
+    /* swung: the tap is the grid. The pending step (8, odd) was due late; the sync puts the bar on step 9
      * at once, and from there odd steps are late by the swing, even ones on time (swing_delay reset) */
     reset();
     S.bpm = 120.0f;
     P[0].swing = 100;                                       /* 75 %: odd 16ths half a step late */
-    P[0].drum[0].hit[7][0] = 0xFFFFu;
+    mark(0, 7, 0xFFFFu);
     seq_start(&S);
     run((uint32_t)(step * 6.5));
     nev = 0;
@@ -560,7 +585,7 @@ static void test_sync(void)
         static const double WANT[4] = { 0.0, 1.5, 2.0, 3.5 };   /* steps 9 (now), 10 (late), 11, 12 (late) */
         int k;
         for (i = 0, k = 0; k < 4; i++, k++) {
-            i = find(E_DRUM, 7, i);
+            i = find(E_MARK, 7, i);
             CHECK(i >= 0 && abs((int)evs[i].t - (int)(t0 + WANT[k] * step + 0.5)) <= 1,
                   "swung sync: CH %d at %u, want %.1f steps after the tap", k, i >= 0 ? evs[i].t : 0, WANT[k]);
             if (i < 0)
@@ -577,10 +602,9 @@ static void test_part_cue(void)
     double step = 44100.0 * 60.0 / 120.0 / 4.0;
     reset();
     S.bpm = 120.0f;
-    P[0].drum[0].hit[0][0] = 1u;
-    P[0].bass[1].len = 3;                                       /* 303 B: a 3-step loop */
-    P[0].bass[1].step[0] = (bstep_t){40, G_NOTE};
-    P[1].bass[0].step[0] = (bstep_t){50, G_NOTE};               /* 303 A in pattern 2 */
+    mark(0, 0, 1u);
+    P[0].part[MARK].len = 3;                                    /* 303 B: a 3-step loop */
+    P[1].part[0].step[0] = (bstep_t){50, G_NOTE};               /* 303 A in pattern 2 */
     seq_start(&S);
     run((uint32_t)(step * 5));
     seq_cue_part(&S, TRK_BASS0, 1);
@@ -588,10 +612,10 @@ static void test_part_cue(void)
     CHECK(S.ppat[TRK_BASS0] == 0, "a part's cue waits for the bar");
     nev = 0;
     run((uint32_t)(step * 4));
-    CHECK(S.ppat[TRK_BASS0] == 1 && S.ppat[0] == 0 && S.ppat[TRK_BASS0 + 1] == 0, "only 303 A switched");
+    CHECK(S.ppat[TRK_BASS0] == 1 && S.ppat[TRK_BAR] == 0 && S.ppat[TRK_BASS0 + 1] == 0, "only 303 A switched");
     i = find(E_ON, 0, 0);
     CHECK(i >= 0 && evs[i].b == 50 && abs((int)evs[i].t - (int)(16 * step + 0.5)) <= 1, "303 A's new line on the bar");
-    for (i = 0, n = 0; (i = find(E_ON, 1, i)) >= 0; i++, n++)   /* 303 B: steps 18 (its 7th loop), not 16 */
+    for (i = 0, n = 0; (i = find(E_MARK, 0, i)) >= 0; i++, n++) /* 303 B: steps 18 (its 7th loop), not 16 */
         CHECK(abs((int)evs[i].t - (int)(18 * step + 0.5)) <= 1, "303 B kept its place (note at %u)", evs[i].t);
     CHECK(n == 1, "303 B: one note in the window, %d", n);
     printf("  a part's own cue: checked\n");
@@ -612,18 +636,18 @@ static void test_song(void)
         sg.bar[1].pat[i] = 1;
         sg.bar[2].pat[i] = 2;
     }
-    sg.bar[1].pat[TRK_BRK] = 7;
+    sg.bar[1].pat[TRK_BASS0 + 1] = 7;
     sg.bar[0].mute = sg.bar[1].mute = 0;
-    sg.bar[2].mute = 1u << 1;                                   /* the 808 out in bar 3 */
+    sg.bar[2].mute = 1u << 1;                                   /* 303 B out in bar 3 */
     S.song_on = 1;
     S.song_start = 1;
     seq_start(&S);
     run(1);
-    CHECK(S.ppat[0] == 1 && S.ppat[TRK_BRK] == 7 && S.song_pos == 1, "starts at the start bar");
+    CHECK(S.ppat[0] == 1 && S.ppat[TRK_BASS0 + 1] == 7 && S.song_pos == 1, "starts at the start bar");
     run((uint32_t)bar);
-    CHECK(S.ppat[0] == 2 && S.song_pos == 2 && seq_part_muted(&S, 1) && !seq_part_muted(&S, 0), "bar 3, 808 muted");
+    CHECK(S.ppat[0] == 2 && S.song_pos == 2 && seq_part_muted(&S, 1) && !seq_part_muted(&S, 0), "bar 3, 303 B muted");
     run((uint32_t)bar);
-    CHECK(S.ppat[0] == 0 && S.song_pos == 0 && !seq_part_muted(&S, 1), "loops to bar 1, 808 back");
+    CHECK(S.ppat[0] == 0 && S.song_pos == 0 && !seq_part_muted(&S, 1), "loops to bar 1, 303 B back");
     seq_cue(&S, 9);
     run((uint32_t)bar);
     CHECK(S.ppat[0] == 1, "playing the song, a cue does not override it");
@@ -638,9 +662,9 @@ static void test_song(void)
     run(1);
     CHECK(sg.len == 1 && sg.bar[0].pat[0] == 0, "record: bar 1 written at the start");
     seq_cue_part(&S, TRK_BASS0, 5);
-    S.mute |= seq_part_mask(TRK_BRK);
+    S.mute |= seq_part_mask(TRK_BASS0 + 1);
     run((uint32_t)bar);
-    CHECK(sg.len == 2 && sg.bar[1].pat[TRK_BASS0] == 5 && sg.bar[1].pat[0] == 0 && sg.bar[1].mute == 1u << TRK_BRK,
+    CHECK(sg.len == 2 && sg.bar[1].pat[TRK_BASS0] == 5 && sg.bar[1].pat[TRK_BAR] == 0 && sg.bar[1].mute == 1u << (TRK_BASS0 + 1),
           "record: bar 2 has the cue and the mute (len %d, pat %d, mute %d)", sg.len, sg.bar[1].pat[TRK_BASS0], sg.bar[1].mute);
     run((uint32_t)bar * 2);
     CHECK(sg.len == 4 && sg.bar[3].pat[TRK_BASS0] == 5, "record: the song grows while it runs (%d)", sg.len);
@@ -660,7 +684,7 @@ static void test_ext_clock_and_midi_out(void)
     int i, k, clocks;
     uint32_t per_tick = 919;                                  /* ~120 BPM: 44100*60/120/24 = 918.75 */
     reset();
-    P[0].drum[0].hit[0][0] = 0xFFFFu;
+    mark(0, 0, 0xFFFFu);
     for (i = 0; i < 2; i++) {                                 /* clocks before start: tempo only */
         seq_ext_clock(&S);
         run(per_tick);
@@ -676,7 +700,7 @@ static void test_ext_clock_and_midi_out(void)
         (void)t0;
     }
     CHECK(S.ext == 1, "following the external clock");
-    for (i = 0, k = 0; (i = find(E_DRUM, 0, i)) >= 0; i++, k++)
+    for (i = 0, k = 0; (i = find(E_MARK, 0, i)) >= 0; i++, k++)
         CHECK((evs[i].t - t_start) == (uint32_t)k * 6u * per_tick, "ext step %d at +%u, want tick %d", k, evs[i].t - t_start, 6 * k);
     }
     CHECK(k == 16, "16 steps in 96 ticks, got %d", k);
@@ -700,16 +724,17 @@ static void test_ext_clock_and_midi_out(void)
     printf("  external clock follow + tempo, MIDI clock out: checked\n");
 }
 
-/* fm1-x0x#26: on the external clock, the parts that switch pattern with the 909 play their step 1 on the 909's tick,
+/* fm1-x0x#26: on the external clock, the parts that switch pattern with the bar play their step 1 on the bar's tick,
  * not a tick later (restart() had cancelled the step the tick had just armed) */
 static void test_ext_cue_together(void)
 {
-    int i, j, k, n909 = 0, late = 0;
+    int i, j, k, nmark = 0, late = 0;
     uint32_t per_tick = 882;                                  /* 125 BPM: 44100*60/125/24 */
     reset();
     for (i = 0; i < 2; i++) {
-        P[i].drum[0].hit[0][0] = 0x1111u;                     /* the 909's and the 808's kicks on 1, 5, 9, 13 */
-        P[i].drum[1].hit[0][0] = 0x1111u;
+        mark(i, 0, 0x1111u);                     /* the bar's kicks and 303 A's notes on 1, 5, 9, 13 */
+        for (j = 0; j < 16; j += 4)
+            P[i].part[0].step[j].flags = G_NOTE;
     }
     for (i = 0; i < 2; i++) {
         seq_ext_clock(&S);
@@ -722,9 +747,9 @@ static void test_ext_cue_together(void)
         seq_ext_clock(&S);
         run(per_tick);
     }
-    CHECK(S.ppat[0] == 1 && S.ppat[1] == 1, "both kits on pattern 2");
-    for (i = 0; (i = find(E_DRUM, 0, i)) >= 0; i++, n909++) {
-        for (j = 0, k = -1; (j = find(E_DRUM, 100, j)) >= 0; j++)
+    CHECK(S.ppat[0] == 1 && S.ppat[1] == 1, "the bar and 303 A on pattern 2");
+    for (i = 0; (i = find(E_MARK, 0, i)) >= 0; i++, nmark++) {
+        for (j = 0, k = -1; (j = find(E_ON, 0, j)) >= 0; j++)
             if (evs[j].t >= evs[i].t) {
                 k = j;
                 break;
@@ -732,8 +757,8 @@ static void test_ext_cue_together(void)
         if (k < 0 || evs[k].t != evs[i].t)
             late++;
     }
-    CHECK(n909 == 12 && late == 0, "ext clock, a pattern change: the 808's kicks with the 909's (%d of %d late)", late, n909);
-    printf("  external clock: parts switching pattern with the 909 stay on its tick: checked\n");
+    CHECK(nmark == 12 && late == 0, "ext clock, a pattern change: both 303s on the same tick (%d of %d late)", late, nmark);
+    printf("  external clock: parts switching pattern with the bar stay on its tick: checked\n");
 }
 
 /* fm1-x0x#51: a jittery external clock (USB MIDI's: +-1 ms a clock) moves the measured tempo clock by clock, but the
@@ -775,28 +800,6 @@ static void test_ext_tempo_steady(void)
     run(44100);                                               /* clock gone: the internal tempo */
     CHECK(S.ext == 0 && seq_tempo_steady(&S) == S.bpm, "internal again: the steady tempo is the internal one");
     printf("  external clock: a steady tempo for the effects (the clock's tempo %.1f..%.1f): checked\n", (double)lo, (double)hi);
-}
-
-static void test_break_clock(void)
-{
-    int i, k;
-    reset();
-    S.bpm = 170.0f;
-    P[0].drum[0].rate = RATE_16T;                                /* the break stays on 16ths regardless */
-    P[0].drum[0].len = 12;
-    P[0].brk.steps = 0x00FFu;                                 /* first half of the bar */
-    seq_start(&S);
-    run(44100 * 3);
-    for (i = 0, k = 0; (i = find(E_BRK, -1, i)) >= 0; i++, k++) {
-        CHECK(evs[i].a == k % 16, "break step %d is %d", k, evs[i].a);
-        CHECK(evs[i].b == k / 16, "break bar %d", evs[i].b);
-        CHECK(evs[i].d == (k % 16 < 8), "break step %d enabled=%d", k, evs[i].d);
-    }
-    CHECK(k > 16 * 2, "break clocked %d times", k);
-    seq_stop(&S);
-    run(256);
-    CHECK(find(E_BRKSTOP, -1, 0) >= 0, "break told to stop");
-    printf("  break clock: %d 16ths, bars counted, step mask honoured\n", k);
 }
 
 /* ---- TB-3PO against schwung-tb3po: include its plugin source and call its generator */
@@ -873,9 +876,114 @@ static void test_transport_batch(void)
     printf("  batched transport ordering: checked\n");
 }
 
+/* all five note parts: each at its own length, rate and direction, every one switched on the bar (still 16
+ * steps of 1/16); a step that does not sound (here every PAD step) sends no note on its part's channel; the
+ * song's mute bits 0-4 beside its REPEAT in bits 5-7 */
+static int five_on(void *x, int p, int n, int acc, int sl)
+{
+    (void)x;
+    log_ev(E_ON, p, n, acc, sl);
+    return p != PART_PAD;
+}
+static void five_off(void *x, int p) { (void)x; log_ev(E_OFF, p, 0, 0, 0); }
+static void run_five(uint32_t samples)
+{
+    static const seq_sink_t F = {five_on, five_off, s_midi, 0, 0};
+    while (samples) {
+        uint32_t n = samples < 256 ? samples : 256;
+        seq_advance(&S, 0, &F);
+        while (n) {
+            uint32_t k = seq_until_event(&S, n);
+            now += k;
+            seq_advance(&S, k, &F);
+            n -= k;
+            samples -= k;
+        }
+    }
+}
+static void test_five_parts(void)
+{
+    static const int LEN[NPARTS] = {16, 16, 12, 5, 7};
+    static const int RATE[NPARTS] = {RATE_16, RATE_32, RATE_16T, RATE_8T, RATE_16};
+    static const int DIR[NPARTS] = {DIR_FWD, DIR_FWD, DIR_REV, DIR_FWD, DIR_PINGPONG};
+    static const int IN_2_BARS[NPARTS] = {32, 64, 48, 24, 32};
+    static song_t sg;
+    double bar = 44100.0 * 60.0 / 120.0 * 4.0;
+    int i, p, k, n, first[NPARTS], offs[16] = {0}, ons[16] = {0};
+    reset();
+    S.bpm = 120.0f;
+    S.send_notes = 1;
+    CHECK(NTRACKS == 6 && TRK_BAR == 5, "five parts and the bar");
+    for (i = 0; i < 2; i++)
+        for (p = 0; p < NPARTS; p++) {
+            bpart_t *bp = &P[i].part[p];
+            bp->len = (uint8_t)LEN[p];
+            bp->rate = (uint8_t)RATE[p];
+            bp->dir = (uint8_t)DIR[p];
+            for (k = 0; k < LEN[p]; k++)
+                bp->step[k] = (bstep_t){(uint8_t)(24 + 12 * p + 24 * i + k), G_NOTE};
+        }
+    seq_start(&S);
+    run_five((uint32_t)(2 * bar) - 1);
+    for (p = 0; p < NPARTS; p++) {
+        for (i = 0, n = 0, first[p] = -1; (i = find(E_ON, p, i)) >= 0; i++, n++)
+            if (first[p] < 0)
+                first[p] = evs[i].b;
+        CHECK(n == IN_2_BARS[p], "part %d: %d notes in two bars, want %d", p, n, IN_2_BARS[p]);
+    }
+    CHECK(first[PART_STAB] == 24 + 24 + 11, "STAB plays in reverse: its last step first (%d)", first[PART_STAB]);
+    /* NOTES OUT, channels 2-6: the PAD's steps did not sound, so nothing on its channel */
+    for (i = 0; (i = find(E_MIDI, -1, i)) >= 0; i++)
+        if ((evs[i].a & 0xF0) == 0x90 && evs[i].c)
+            ons[evs[i].a & 15]++;
+        else if ((evs[i].a & 0xF0) == 0x80 || (evs[i].a & 0xF0) == 0x90)
+            offs[evs[i].a & 15]++;
+    for (p = 0; p < NPARTS; p++)
+        CHECK(p == PART_PAD ? !ons[p + 1] && !offs[p + 1] : ons[p + 1] == IN_2_BARS[p],
+              "channel %d: %d note-ons, %d offs", p + 2, ons[p + 1], offs[p + 1]);
+    CHECK(!ons[9] && !ons[0], "nothing on channel 10 (the TR-8S's patterns) or the mixer's");
+    /* a cue: every part and the bar switch together on the bar's end */
+    seq_cue(&S, 1);
+    nev = 0;
+    run_five((uint32_t)bar + 2);
+    for (p = 0; p < NTRACKS; p++)
+        CHECK(S.ppat[p] == 1, "track %d on pattern 2 after the bar", p);
+    seq_stop(&S);
+    nev = 0;
+    run_five(1);
+    for (p = 0; p < NPARTS; p++)
+        CHECK(!S.t[p].sounding, "part %d let go at Stop", p);
+    /* the song: five mute bits and REPEAT 3 in one byte */
+    reset();
+    S.bpm = 120.0f;
+    S.song = &sg;
+    sg.len = 2;
+    for (p = 0; p < NTRACKS; p++) {
+        sg.bar[0].pat[p] = (uint8_t)p;
+        sg.bar[1].pat[p] = 9;
+    }
+    sg.bar[0].mute = (uint8_t)(0x1F | 2 << 5);
+    sg.bar[1].mute = 1u << PART_PAD;
+    S.song_on = 1;
+    S.song_start = 0;
+    CHECK(SONG_REP(&sg.bar[0]) == 3, "REPEAT beside five mutes: %d", SONG_REP(&sg.bar[0]));
+    seq_start(&S);
+    run(1);
+    for (p = 0; p < NPARTS; p++)
+        CHECK(seq_part_muted(&S, p) && S.ppat[p] == p, "bar 1: part %d muted on its own pattern", p);
+    CHECK(S.ppat[TRK_BAR] == TRK_BAR, "bar 1: the bar's pattern");
+    run((uint32_t)(2 * bar));
+    CHECK(S.song_pos == 0, "bar 1 plays three times");
+    run((uint32_t)bar);
+    CHECK(S.song_pos == 1 && seq_part_muted(&S, PART_PAD) && !seq_part_muted(&S, PART_STAB) && S.ppat[PART_SUB] == 9,
+          "then bar 2, PAD alone muted");
+    printf("  five parts: rates, directions, the bar, NOTES OUT, the song: checked\n");
+}
+
 int main(void)
 {
-    test_drum_timing();
+    test_step_timing();
+    test_bar_is_16();
     test_swing_and_rates();
     test_swing_grid();
     test_swing_ext();
@@ -888,8 +996,8 @@ int main(void)
     test_ext_clock_and_midi_out();
     test_ext_cue_together();
     test_ext_tempo_steady();
-    test_break_clock();
     test_transport_batch();
+    test_five_parts();
 #ifdef REF_TB3PO
     test_tb3po_matches_reference();
 #endif

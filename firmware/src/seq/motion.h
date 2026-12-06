@@ -24,7 +24,7 @@
 
 #define NLANE 160
 #define MOT_NONE 0xFFu
-#define MOT_PARTS 5
+#define MOT_PARTS (NPARTS + 1)        /* the tracks a lane follows: sequencer.h NTRACKS (engine.c checks) */
 #define MOT_GAP 4                     /* steps: a longer pause ends a recording gesture */
 
 typedef struct {

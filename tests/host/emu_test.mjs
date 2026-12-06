@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The browser build (build/emu/x0x.wasm) against the host simulator: boot, half a second, a kick
-// on steps 1 and 9, PLAY, three seconds of it; the audio must match the simulator's WAV to its
+// The browser build (build/emu/x0x.wasm) against the host simulator: boot, half a second, PLAY, a 303 note
+// on steps 1 and 9, three seconds more of it (the notes go in while it plays: stopped, a held step key sounds
+// for as long as it is held, which the browser build's 128-frame chunks would time differently); the audio must match the simulator's WAV to its
 // 16-bit rounding, and the screen and the lights must be drawn.
 //   node tests/host/emu_test.mjs build/emu/x0x.wasm HOST.wav
 import fs from "fs";
@@ -21,15 +22,15 @@ const render = (ms) => {
     out.push(...new Float32Array(mem.buffer, ex.web_out_l(), k));
   }
 };
-// as the host script's tapkey (60 ms held, 30 released) and tap (40, 40): kick, steps 1 and 9, PLAY
+// as the host script's tapkey (60 ms held, 30 released) and tap (40, 40): PLAY, steps 1 and 9
 const tapkey = (k) => { ex.web_keys(1 << k); render(60); ex.web_keys(0); render(30); };
 render(500);
-tapkey(1);
-tapkey(0);
-tapkey(14);
 ex.web_buttons(1 << 10);
 render(40);
 ex.web_buttons(0);
+render(40);
+tapkey(0);
+tapkey(14);
 render(3000);
 const wav = fs.readFileSync(wavPath);
 const host = new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.length - 44) >> 1).filter((_, i) => i % 2 === 0);
