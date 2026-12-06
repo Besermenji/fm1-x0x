@@ -963,6 +963,10 @@ static int expect(const char *what, const char *val)
         got = proj.set.cc_out;
     else if (!strcmp(what, "mixchset"))            /* MIX MIDI CH as saved: 0 the default (1), 1-16, 17 OFF */
         got = proj.set.mix_ch;
+    else if (!strcmp(what, "pcch"))                /* PC IN CH as saved: 0 OFF, 1-16 */
+        got = proj.set.pc_ch;
+    else if (!strcmp(what, "pbank"))               /* HOME's bank of patterns: 0 = 1-16, 1 = 17-32 */
+        got = ui.pbank;
     else if (!strcmp(what, "store_writes"))
         got = (int)store_writes;
     else if (!strcmp(what, "peak_db_max")) {

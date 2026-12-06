@@ -654,6 +654,7 @@ Press GLO for these settings, in five sections (MIDI, AUDIO, KEYS AND SCREEN, PR
 | 909 … BREAK MIDI CH | Sets each part's MIDI channel, for notes and CCs in and out. Choose 1–16, or OFF to ignore incoming notes and CCs for that part (and send none). |
 | CC OUT | At OFF (the default), X0X sends no CCs. At KNOBS, the knobs you turn go out as CCs. At ALL, what knob motion and p-locks play goes out too. For details, see section 16. |
 | MIX MIDI CH | Sets the channel for the mixer's levels, the effects and the master: 1 (the default) to 16, or OFF. |
+| PC IN CH | Sets the channel X0X takes Program Changes on, 1–16, to follow another box's pattern changes. At OFF (the default), it ignores them. See section 16. |
 | OUTPUT | NORMAL, or LOUD, which gives 6 dB more at the headphones and line out (and USB audio), for headphones that need it. The master's LIMIT (on by default) keeps it from clipping. |
 | USB AUDIO | At FOLLOWS KNOB (the default), USB audio is as loud as the FM-1, MASTER knob and all. At FULL, USB audio stays at full level whatever the knob says, so you can record over the cable with the speaker turned down. |
 | LIGHTS | At ON, the key lights show the steps, and the unlit buttons glow dimly so you can read them. At KEYS, you get the key lights only. At OFF, neither. |
@@ -794,6 +795,19 @@ channel when NOTES OUT is on.
 
 While X0X follows an external clock, the tempo on the top line is averaged over about a second,
 so it doesn't flicker with every clock.
+
+### Program Change
+
+X0X can follow another box's pattern changes, for example a drum machine that sends a Program
+Change each time its pattern changes. Set GLO > PC IN CH to that box's channel. Program Change 0
+then plays P1, 1 plays P2, and so on up to 31, which plays P32. A box that counts its patterns from
+0 on the wire lines up with X0X's.
+
+A Program Change works like turning PRESETS on HOME: all five parts change to that pattern when
+the current bar ends, or at once when it's stopped, and a chain ends. HOME shows the coming
+pattern. Program Changes 32–127, and those on other channels, change nothing. While a song plays,
+and while it's stopped on the SONG screen, the song chooses the patterns and Program Changes are
+ignored. While you record a song, they're recorded like any other pattern change.
 
 ### MIDI CC
 
