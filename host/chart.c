@@ -129,8 +129,11 @@ int chart_parse(const char *chart, bpart_t *bp, char *err, int errlen)
         else if (g == G_TIE && !any_note)
             return chart_fail(err, errlen, "a tie with no note to hold%s", "");
         else
-            tmp[i].note = (uint8_t)(any_note ? run : 0);
+            tmp[i].note = (uint8_t)(any_note ? run : bp->step[i].note);
     }
+    for (i = n; i < NSTEPS; i++)                 /* past the end: rests that keep the part's note, so a line made longer
+                                                  * on the panel does not play note 0 */
+        tmp[i].note = bp->step[i].note;
     memcpy(bp->step, tmp, sizeof tmp);
     bp->len = (uint8_t)n;
     return 0;

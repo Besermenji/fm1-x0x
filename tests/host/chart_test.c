@@ -29,11 +29,11 @@ static void tokens(void)
     CHECK(bp.step[5].flags == (G_TIE | BS_SLIDE), "tie slide");
     CHECK(bp.step[6].flags == G_REST && bp.step[6].note == 31, "rest carries G1");
     CHECK(bp.step[7].note == 108 && bp.step[8].note == 12, "C8 C0");
-    CHECK(bp.step[9].flags == 0 && bp.step[63].flags == 0 && bp.step[63].note == 0, "after len: rests");
+    CHECK(bp.step[9].flags == 0 && bp.step[63].flags == 0 && bp.step[63].note == 0xA5, "after len: rests, their notes kept");
     CHECK(bp.rate == RATE_32 && bp.transpose == 30 && bp.dir == DIR_REV && bp.gen.seed == 77, "other fields kept");
     CHECK(!chart_parse("- . C3", &bp, err, sizeof err) && bp.step[0].note == 48 && bp.step[1].note == 48,
           "leading tie / rest take the chart's last note");
-    CHECK(!chart_parse(". . .", &bp, err, sizeof err) && bp.len == 3, "all rests");
+    CHECK(!chart_parse(". . .", &bp, err, sizeof err) && bp.len == 3 && bp.step[0].note == 48, "all rests: the notes kept");
     CHECK(!chart_parse("C2|D2|E2", &bp, err, sizeof err) && bp.len == 3, "bar marks without spaces");
 }
 
@@ -100,6 +100,7 @@ static void print_one(void)
 {
     bpart_t bp;
     char err[80], out[CHART_MAXLEN];
+    memset(&bp, 0, sizeof bp);
     chart_parse("C2 C2^ . D#2~ F2 - . C3^ C2 . C2 . G1~ C2 - -~", &bp, err, sizeof err);
     CHECK(chart_print(&bp, out, sizeof out) == 0, "print in range");
     CHECK(!strcmp(out, "C2 C2^ . D#2~ | F2 - . C3^ | C2 . C2 . | G1~ C2 - -~"), "canonical: %s", out);

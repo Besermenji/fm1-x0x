@@ -7,8 +7,8 @@ format (`.x0b`, which changes with `DATA_FORMAT`): a song stays valid when the f
 A song is applied **on top of a base project** and changes only what it names. A restore wipes every object a
 backup leaves out, and the global settings, the PC map and the knob motion are among them, so a song never
 replaces a project: whatever it does not name (the other patterns, swing, FX and master, MIDI channels, motion) stays as
-the base has it. Building a `.x0b` from a song is the next step (#22); this page covers the file, the step chart and the
-simulator commands they are made of.
+the base has it. This page covers the step chart, the file, building a backup from it and back, and the simulator
+commands they are made of.
 
 ## The step chart
 
@@ -34,7 +34,8 @@ backwards or at random) it is a note of its own, with its own note and accent. A
 `-E2` names another, `-^` accents it. `dumpline` writes a tie with its own note or accent in this form, so a line made
 on the panel comes back exactly; a rest shows nothing, because nothing of it plays.
 
-The chart is the part's whole line: its length is the part's length, and the steps after it are rests. A tie or a
+The chart is the part's whole line: its length is the part's length, and the steps after it are rests (they keep the
+notes the part had there). A tie or a
 rest carries the note before it (the first ones, the chart's last), as on the panel.
 
 A chart is refused, and nothing changes, for: a token that is none of the above (`E#`, `B#` and flats are not notes
@@ -89,6 +90,51 @@ Errors name the line: `song.x0s:7: bad step 'H2'`.
 
 What a song does not set (the base keeps it): swing, direction, the TB-3PO settings, FX and master params, the
 MIDI settings, knob motion, and the patterns it does not name.
+
+## Building and importing
+
+`tools/x0x_song.py` needs the simulator (`sh host/build_host.sh`). None of this touches an FM-1: the `.x0b` goes on it
+with `python3 tools/x0x_backup.py restore FILE`, which replaces the project there.
+
+```
+python3 tools/x0x_song.py build SONG.x0s OUT.x0b [--base X0B] [--overwrite]
+python3 tools/x0x_song.py import X0B OUT.x0s [--base X0B] [--overwrite]
+python3 tools/x0x_song.py show FILE [--pattern N] [--base X0B]
+```
+
+**The base** is the project a song is applied on: a backup (`--base`), or the factory project without one. To keep what
+is on your FM-1, back it up first and build on that file. A base is refused when it is damaged, holds no sounds or
+patterns, or is in another data format than this tree's firmware (it would load as an empty project and say nothing).
+A restore replaces the whole project, so a file built with no base takes the FM-1's settings, FX and knob motion back to
+the factory's.
+
+**build** writes the backup. It refuses a file that is there already unless `--overwrite`, and a project too big for the
+FM-1's memory (MEMORY FULL).
+
+**import** writes a backup as a song: only what **differs from the base**, so it is short, and building it on the same
+base gives the same lines, sounds, tempo, rows and PC map. A `song` with no rows means the backup's song is empty and
+the base's is not; `pc N -` that the base's entry is cleared. A song does not carry swing, direction, the TB-3PO
+settings, FX and master, the MIDI settings or knob motion (nor what a rest or a step past the line's end holds): those
+come from the base you build on. A line with a note below C0 or above C8 (the panel's keyboard and TB-3PO reach them)
+cannot be said in a chart, so the import is refused and names the pattern and part.
+
+To edit what is on your FM-1: back it up, import the backup, edit the song, and build it **on that backup** (`--base`).
+
+**show** reads a song (applied on the base) or a backup. With `--pattern N` it prints that pattern's five parts as a
+step grid, as they will play, the parts the song does not name included:
+
+```
+pattern 1
+  303A  C2 C2^ . D#2~ | F2 - . C3^   (transpose -2)
+  303B  .  .   . .    | .  . . .
+```
+
+Without it, the difference from the base as song text, then the lines it names as grids.
+
+**Editing.** The MCP tools `line_write` and `sound_set` (BUILDING.md) change one line or one sound param of a song file
+and keep its comments and layout; a missing file starts an empty song. The file is written only if the edited song
+applies in the simulator; otherwise it is left as it was, and the reason is given (a line number in it is the edited
+text's).
 
 ## The simulator's commands
 
