@@ -70,6 +70,7 @@ run uac sh -c "$CC -O2 -w -Ifirmware/src -Ifirmware/hal -o $OUT/uac_test tests/h
 run trs sh -c "$CC -O2 -w -Ifirmware/src -Ifirmware/hal -o $OUT/trs_test tests/host/trs_test.c && $OUT/trs_test"
 run undo sh -c "$CC -O2 -Wall -Wextra -Wno-unused-function -o $OUT/undo_test tests/host/undo_test.c && $OUT/undo_test"
 run lz sh -c "$CC $W -o $OUT/lz_test tests/host/lz_test.c && $OUT/lz_test"
+run chart sh -c "$CC $W -Ifirmware/src -o $OUT/chart_test tests/host/chart_test.c && $OUT/chart_test"
 run motion sh -c "$CC $W -o $OUT/motion_test tests/host/motion_test.c firmware/src/seq/motion.c && $OUT/motion_test"
 # the DSP tables the tests below include (build/gen, as the host build makes them): a fresh checkout has none yet
 if [ ! -f build/gen/x0x_dsp_tables.h ] || [ tools/gen_dsp_tables.py -nt build/gen/x0x_dsp_tables.h ]; then
@@ -125,6 +126,7 @@ fi
 run host-build sh host/build_host.sh
 # the MCP server (tools/x0x_mcp.py): a JSON-RPC round trip, an unknown tool, a scenario, a render compared
 run mcp python3 tests/host/x0x_mcp_test.py
+run songs python3 tests/host/x0x_song_test.py
 # the MIDI CC map (engine.c): every CC its pot's own (or an alias), a value out and
 # back in unchanged (after the host build: the engine needs its generated tables)
 ENG_U="$(echo firmware/src/dsp/bass303.c firmware/src/dsp/stab.c \

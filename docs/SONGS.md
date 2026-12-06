@@ -1,0 +1,116 @@
+# Song files
+
+A song file is a text file (`.x0s`) that says what a song plays: the lines, their sounds, the song's rows and the PC
+map. It is meant to be read and written by people and by Claude, and it is kept apart from the project's binary
+format (`.x0b`, which changes with `DATA_FORMAT`): a song stays valid when the format moves.
+
+A song is applied **on top of a base project** and changes only what it names. A restore wipes every object a
+backup leaves out, and the global settings, the PC map and the knob motion are among them, so a song never
+replaces a project: whatever it does not name (the other patterns, swing, FX and master, MIDI channels, motion) stays as
+the base has it. Building a `.x0b` from a song is the next step (#22); this page covers the file, the step chart and the
+simulator commands they are made of.
+
+## The step chart
+
+One token per step, apart by spaces. `|` is ignored (use it to mark the bars). 1 to 64 steps.
+
+| token | the step |
+|---|---|
+| `C2`, `D#3`, `A1` | a note, C0 to C8 (sharps, as the screen shows them; `C2` is MIDI 36) |
+| `C2^` | the note, accented |
+| `C2~` | the note, sliding into the next step |
+| `C2^~` | accent and slide |
+| `-` | a tie: the note before it goes on, with no new attack |
+| `-~` | a tie that slides into the next step |
+| `-^`, `-E2`, `-E2^~` | a tie with its own accent and/or note (see below) |
+| `.` | a rest |
+
+```
+C2 C2^ . D#2~ | F2 - . C3^ | C2 . C2 . | G1~ C2 - -~
+```
+
+A tie only holds a note that is sounding. When it starts with nothing sounding (after a rest, or when the part plays
+backwards or at random) it is a note of its own, with its own note and accent. A plain `-` carries the note before it;
+`-E2` names another, `-^` accents it. `dumpline` writes a tie with its own note or accent in this form, so a line made
+on the panel comes back exactly; a rest shows nothing, because nothing of it plays.
+
+The chart is the part's whole line: its length is the part's length, and the steps after it are rests. A tie or a
+rest carries the note before it (the first ones, the chart's last), as on the panel.
+
+A chart is refused, and nothing changes, for: a token that is none of the above (`E#`, `B#` and flats are not notes
+here), a note below C0 or above C8, no steps or more than 64, and a tie that names no note when the chart has no
+note step to carry.
+
+The parts are `303A`, `303B`, `STAB`, `SUB` and `PAD`. SUB and PAD take charts but have no voice yet (#5, #6).
+
+## The song file
+
+```
+# made-up song: # starts a comment when it begins a word (D#2 is a note)
+tempo 128.5
+sound 303A Cutoff 70
+sound STAB Shape m7
+
+pattern 1
+  line 303A  C2 C2^ . D#2~ | F2 - . C3^ | C2 . C2 . | G1~ C2 - -~
+  rate 303A 1/16
+  transpose 303A -2
+  line STAB  C3 - - - | . . . . | D#3 - . . | . . . .
+
+song
+  row 1 1 1 1 1 1
+  row 2 2 1 1 1 1  x2  mute SUB PAD
+
+pc 0 1
+pc 1 2
+```
+
+One statement a line; indentation is free.
+
+| statement | meaning |
+|---|---|
+| `tempo BPM` | 20 to 275, one decimal at most (`128.5`) |
+| `sound PART NAME VALUE` | a sound param by its screen name (below) |
+| `pattern N` | the pattern the next `line`, `rate` and `transpose` belong to: 1 to 32 |
+| `line PART CHART` | the part's steps in that pattern |
+| `rate PART 1/16\|1/16T\|1/32\|1/8T` | the part's step length |
+| `transpose PART N` | -24 to +24 semitones |
+| `song` | starts the song's rows: it **replaces** the base's song. A file with no `song` keeps the base's |
+| `row P303A P303B PSTAB PSUB PPAD PBAR [xR] [mute PART...]` | a row of the song: the pattern (1 to 32) each part plays, then the bar's (swing and FX lanes); repeated R times (1 to 8); the parts muted. At most 192 rows |
+| `pc N PAT` | program change N (0 to 127) plays pattern PAT (1 to 32); `-` plays nothing |
+
+**Sound params** are named as the panel names them, in any case: a 303's `Cutoff Reso EnvMod Decay Accent Wave
+Tune Volume Drive DrvTyp Slide AccDec`; the STAB's `Cutoff Reso EnvMod FDecay Shape Attack Decay Volume Sustn Rel
+Detune Drive`; and every part's mixer, `LEVEL REV DLY PAN`. A value is a number from 0 up to the param's maximum
+(127 for a knob), or a switch's label (`Wave Sqr`, `Shape m7`, `DrvTyp RAT`). A part with no voice (SUB, PAD)
+takes only the mixer's.
+
+Errors name the line: `song.x0s:7: bad step 'H2'`.
+
+What a song does not set (the base keeps it): swing, direction, the TB-3PO settings, FX and master params, the
+MIDI settings, knob motion, and the patterns it does not name.
+
+## The simulator's commands
+
+`tools/x0x_song.py` turns a song into these commands, which the host simulator (`host/x0x_host.c`) runs through the
+panel's own code, so they set what the panel would. They work in any script.
+
+| command | does |
+|---|---|
+| `pattern N` | shows pattern N on every part (the simulator stopped) |
+| `steps PART "chart"` | the part's steps in the pattern shown |
+| `rate PART R`, `transpose PART N`, `tempo BPM` | as above |
+| `songlen N` | the song's rows: 0 empties it |
+| `songrow K P1 P2 P3 P4 P5 PBAR [xR] [mute PART...]` | row K; K can be at most one past the song's end |
+| `pcmap PC PAT` | as `pc` |
+| `sound PART NAME VALUE` | the names come from the firmware's own tables |
+| `dumpline PART` | `rate`, `transpose` and `steps` commands for the part's line: feed them back and the line is the same |
+| `dumpsound PART` | a `sound` command for each of the part's params, its voice's and the mixer's |
+| `dumpsong` | `tempo`, `songlen 0`, a `songrow` for each row and a `pcmap` for each PC set |
+
+A refusal prints `line N: why` and stops the script with exit 2.
+
+```
+python3 tools/x0x_song.py script tests/songs/madeup.x0s    # the commands a song compiles to
+python3 tools/x0x_song.py check tests/songs/madeup.x0s     # parse it, and apply it in the simulator
+```

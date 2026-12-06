@@ -67,7 +67,8 @@ tests against `build/x0x.fwsc` (the loader test needs `AC79_SDK`); and the whole
 simulator (`tests/scenarios/*.x0x`), with its screenshots and audio in `build/scenarios/`.
 
 `host/build_host.sh` builds the simulator alone; `build/host/x0x_host SCRIPT OUTDIR` runs one
-script (the command list is at the top of `host/x0x_host.c`).
+script (the command list is at the top of `host/x0x_host.c`). Songs as text, and the commands that set and
+read back a song's fields, are in [docs/SONGS.md](docs/SONGS.md).
 
 ## MCP server
 
