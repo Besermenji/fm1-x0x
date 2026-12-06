@@ -22,6 +22,17 @@
  *                                click from the moment it plays, higher on a bar's first
  *   line PART SEED DENSITY ACCENT SLIDE   PART's line on its pattern: 64 steps from TB-3PO in C minor, one octave
  *   hold PART N1 N2 N3 N4        PART's line: four notes, each held 16 steps with ties (for a pad)
+ *   -- a song's fields, as the panel sets them (docs/SONGS.md; PART: 303A 303B STAB SUB PAD, in the part's shown pattern) --
+ *   pattern N                    show pattern N (1-32) on every part (stopped)
+ *   steps PART "chart"           the part's steps from a step chart (C2 C2^ C2~ C2^~ - -~ . |); refused: nothing changes
+ *   rate PART 1/16|1/16T|1/32|1/8T   |   transpose PART N (-24..24)   |   tempo BPM (20..275)
+ *   songlen N                    the song's rows: 0 empties it (0..192)
+ *   songrow K P1 P2 P3 P4 P5 PBAR [xR] [mute PART...]   row K (1-based; at most the next one): the six patterns (1-32),
+ *                                R repeats (1-8), the parts muted
+ *   pcmap PC PAT                 PC (0..127) plays pattern PAT (1-32), "-" nothing
+ *   sound PART NAME VALUE        a sound param by its screen name (a number, or a switch's label); the part's voice, then
+ *                                the mixer (LEVEL REV DLY PAN). SUB and PAD have no voice yet
+ *   dumpline PART | dumpsound PART | dumpsong   the line / sound / tempo, song and PC map as the commands above
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
  *   peakreset                    restart the output peak (expect peak_db_min / peak_db_max)
  *   shot FILE.png                save the screen
@@ -858,6 +869,8 @@ static int expect(const char *what, const char *val)
         got = proj.pc_map[atoi(what + 5) % NPC];
     else if (!strcmp(what, "pcsel"))               /* the PC MAP's PC shown */
         got = pc_sel;
+    else if (!strcmp(what, "chain"))                /* 1: a chain of patterns is set */
+        got = seq.chain_a != seq.chain_b;
     else if (!strcmp(what, "pbank"))               /* HOME's bank of patterns: 0 = 1-16, 1 = 17-32 */
         got = ui.pbank;
     else if (!strcmp(what, "store_writes"))
@@ -918,10 +931,281 @@ static int expect(const char *what, const char *val)
 }
 
 #ifndef X0X_WEB
+/* ---- the song commands (docs/SONGS.md): a song's fields, set and read back as the panel would ---- */
+#include "chart.c"
+#include <strings.h>
+#include <ctype.h>
+
+/* the words of S in place, "..." one word (its quotes dropped): how many, -1 too many, -2 an open quote, -3 text
+ * straight after a closing quote */
+static int words(char *s, char **w, int max)
+{
+    int n = 0;
+    while (*s) {
+        while (isspace((unsigned char)*s))
+            *s++ = 0;
+        if (!*s)
+            break;
+        if (n >= max)
+            return -1;
+        if (*s == '"') {
+            w[n++] = ++s;
+            while (*s && *s != '"')
+                s++;
+            if (!*s)
+                return -2;
+            *s++ = 0;
+            if (*s && !isspace((unsigned char)*s))
+                return -3;
+        } else {
+            w[n++] = s;
+            while (*s && !isspace((unsigned char)*s))
+                s++;
+        }
+    }
+    return n;
+}
+
+static int song_part(const char *s)
+{
+    static const char *const N[NPARTS] = {"303A", "303B", "STAB", "SUB", "PAD"};
+    int i;
+    for (i = 0; i < NPARTS; i++)
+        if (!strcasecmp(N[i], s))
+            return i;
+    return -1;
+}
+
+static int song_int(const char *s, int lo, int hi, int *v)
+{
+    char *e;
+    long n = strtol(s, &e, 10);
+    if (!*s || *e || n < lo || n > hi)
+        return 0;
+    *v = (int)n;
+    return 1;
+}
+
+/* the sound param NAME of PART (its voice's, then the mixer's): target, voice, index; 0 if there is none */
+static int song_param(int part, const char *name, int *t, int *v, int *i)
+{
+    int k, tt = part < NBASS ? T_303 : part == PART_STAB ? T_SYN : -1;
+    for (k = 0; tt >= 0 && k < NPARAMS_MAX; k++) {
+        const x0x_param_t *d = tt == T_SYN && k == SYN_TAG ? 0 : engine_param(tt, part, k);
+        if (d && !strcasecmp(d->name, name)) {
+            *t = tt, *v = part, *i = k;
+            return 1;
+        }
+    }
+    for (k = 0; k < NPARAMS_MAX; k++) {
+        const x0x_param_t *d = engine_param(T_MIX, part, k);
+        if (d && !strcasecmp(d->name, name)) {
+            *t = T_MIX, *v = part, *i = k;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void song_print_params(int part, int t, int skip_tag)
+{
+    int k;
+    for (k = 0; k < NPARAMS_MAX; k++) {
+        const x0x_param_t *d = skip_tag && k == SYN_TAG ? 0 : engine_param(t, part, k);
+        int val;
+        if (!d)
+            continue;
+        val = proj.sound.v[t][part][k];
+        if (d->names && val <= d->max)
+            printf("sound %s %s %s\n", (const char *[]){"303A", "303B", "STAB", "SUB", "PAD"}[part], d->name,
+                   d->names[val]);
+        else
+            printf("sound %s %s %d\n", (const char *[]){"303A", "303B", "STAB", "SUB", "PAD"}[part], d->name, val);
+    }
+}
+
+static int is_song_cmd(const char *c)
+{
+    static const char *const N[] = {"pattern", "steps", "rate", "transpose", "tempo", "songlen", "songrow", "pcmap",
+                                    "sound", "dumpline", "dumpsound", "dumpsong"};
+    unsigned i;
+    for (i = 0; i < sizeof N / sizeof N[0]; i++)
+        if (!strcmp(c, N[i]))
+            return 1;
+    return 0;
+}
+
+#define SONG_FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); return -1; } while (0)
+
+/* one song command (W[0] its name): 0 done, -1 refused (ERR why) */
+static int song_cmd(char **w, int nw, char *err, int errlen)
+{
+    const char *c = w[0];
+    int part = -1, n;
+    bpart_t *bp = 0;
+    if (!strcmp(c, "pattern")) {
+        int p;
+        if (nw != 2 || !song_int(w[1], 1, NPAT, &p))
+            SONG_FAIL("pattern N: N is 1..%d", NPAT);
+        if (seq.playing)
+            SONG_FAIL("pattern: stop first");
+        seq_chain(&seq, 0, 0);                    /* as PRESETS does: no chain, every track cued, HOME on its bank */
+        seq_cue(&seq, p - 1);
+        ui.pbank = (uint8_t)((p - 1) / 16);
+        run_ms(8);                                /* stopped: the next audio block (256 frames, 6 ms) takes the cue */
+        return 0;
+    }
+    if (!strcmp(c, "tempo")) {                    /* plain decimal text: 20..275, one decimal at most (tenths, exactly) */
+        const char *t = nw == 2 ? w[1] : "";
+        int whole = 0, tenth = 0, digits = 0;
+        for (; *t >= '0' && *t <= '9' && digits < 4; t++, digits++)
+            whole = whole * 10 + (*t - '0');
+        if (digits && *t == '.' && t[1] >= '0' && t[1] <= '9')
+            tenth = t[1] - '0', t += 2;
+        if (nw != 2 || !digits || *t || whole * 10 + tenth < 200 || whole * 10 + tenth > 2750)
+            SONG_FAIL("tempo BPM: 20..275, one decimal at most");
+        seq.bpm = (float)(whole * 10 + tenth) / 10.0f;
+        mark_dirty();
+        return 0;
+    }
+    if (!strcmp(c, "songlen")) {
+        if (nw != 2 || !song_int(w[1], 0, NSONG, &n))
+            SONG_FAIL("songlen N: N is 0..%d", NSONG);
+        pref_set(PR(R_SLEN, 0, 0, 0), n);
+        return 0;
+    }
+    if (!strcmp(c, "songrow")) {
+        int k, pat[NTRACKS], i, rep = 1, mute = 0;
+        song_bar_t *b;
+        if (nw < 8 || !song_int(w[1], 1, NSONG, &k))
+            SONG_FAIL("songrow K P303A P303B PSTAB PSUB PPAD PBAR [xR] [mute PART...]: K is 1..%d, then six patterns", NSONG);
+        for (i = 0; i < NTRACKS; i++)
+            if (!song_int(w[2 + i], 1, NPAT, &pat[i]))
+                SONG_FAIL("songrow %d: pattern '%s' is not 1..%d", k, w[2 + i], NPAT);
+        for (i = 8; i < nw; i++) {
+            if (w[i][0] == 'x') {
+                if (!song_int(w[i] + 1, 1, 8, &rep))
+                    SONG_FAIL("songrow %d: '%s': repeats are x1..x8", k, w[i]);
+            } else if (!strcmp(w[i], "mute")) {
+                for (i++; i < nw; i++) {
+                    int p = song_part(w[i]);
+                    if (p < 0)
+                        SONG_FAIL("songrow %d: no part '%s'", k, w[i]);
+                    mute |= 1 << p;
+                }
+            } else
+                SONG_FAIL("songrow %d: '%s': expected xR or mute PART...", k, w[i]);
+        }
+        if (k - 1 > song()->len)
+            SONG_FAIL("songrow %d: the song has %d rows, a row can only follow them", k, song()->len);
+        song_fill(k - 1);
+        b = &song()->bar[k - 1];
+        for (i = 0; i < NTRACKS; i++)
+            b->pat[i] = (uint8_t)(pat[i] - 1);
+        b->mute = (uint8_t)(mute | (rep - 1) << 5);
+        mark_dirty();
+        return 0;
+    }
+    if (!strcmp(c, "pcmap")) {
+        int pc, pat = 0;
+        if (nw != 3 || !song_int(w[1], 0, NPC - 1, &pc) || (strcmp(w[2], "-") && !song_int(w[2], 1, NPAT, &pat)))
+            SONG_FAIL("pcmap PC PAT: PC is 0..%d, PAT is 1..%d or - (none)", NPC - 1, NPAT);
+        proj.pc_map[pc] = (uint8_t)pat;
+        project_apply_pc();
+        mark_dirty();
+        return 0;
+    }
+    if (!strcmp(c, "dumpsong")) {
+        int k, i, pc;
+        printf("tempo %.1f\n", (double)seq.bpm);
+        printf("songlen 0\n");
+        for (k = 0; k < song()->len; k++) {
+            const song_bar_t *b = &song()->bar[k];
+            printf("songrow %d", k + 1);
+            for (i = 0; i < NTRACKS; i++)
+                printf(" %d", b->pat[i] + 1);
+            if (SONG_REP(b) > 1)
+                printf(" x%d", SONG_REP(b));
+            if (b->mute & 0x1Fu) {
+                printf(" mute");
+                for (i = 0; i < NPARTS; i++)
+                    if (b->mute & (1u << i))
+                        printf(" %s", (const char *[]){"303A", "303B", "STAB", "SUB", "PAD"}[i]);
+            }
+            printf("\n");
+        }
+        for (pc = 0; pc < NPC; pc++)
+            if (proj.pc_map[pc])
+                printf("pcmap %d %d\n", pc, proj.pc_map[pc]);
+        return 0;
+    }
+    /* what is left names a part */
+    if (nw < 2 || (part = song_part(w[1])) < 0)
+        SONG_FAIL("%s: no part '%s' (303A 303B STAB SUB PAD)", c, nw > 1 ? w[1] : "");
+    bp = &proj.pat[seq.ppat[part]].part[part];
+    if (!strcmp(c, "steps")) {
+        char why[100];
+        if (nw != 3)
+            SONG_FAIL("steps PART \"chart\"");
+        if (chart_parse(w[2], bp, why, sizeof why) < 0)
+            SONG_FAIL("steps %s: %s", w[1], why);
+        mark_dirty();
+        return 0;
+    }
+    if (!strcmp(c, "rate")) {
+        int r;
+        if (nw != 3 || (r = find_name(RATE_N, NRATES, w[2])) < 0)
+            SONG_FAIL("rate PART 1/16|1/16T|1/32|1/8T");
+        bp->rate = (uint8_t)r;
+        mark_dirty();
+        return 0;
+    }
+    if (!strcmp(c, "transpose")) {
+        if (nw != 3 || !song_int(w[2], -24, 24, &n))
+            SONG_FAIL("transpose PART N: N is -24..24 semitones");
+        bp->transpose = (uint8_t)(n + 24);
+        mark_dirty();
+        return 0;
+    }
+    if (!strcmp(c, "dumpline")) {
+        char chart[CHART_MAXLEN];
+        chart_print(bp, chart, sizeof chart);
+        printf("rate %s %s\n", w[1], RATE_N[bp->rate < NRATES ? bp->rate : 0]);
+        printf("transpose %s %d\n", w[1], (int)bp->transpose - 24);
+        printf("steps %s \"%s\"\n", w[1], chart);
+        return 0;
+    }
+    if (!strcmp(c, "dumpsound")) {
+        if (engine_has_voice(part))
+            song_print_params(part, part < NBASS ? T_303 : T_SYN, part == PART_STAB);
+        song_print_params(part, T_MIX, 0);
+        return 0;
+    }
+    if (!strcmp(c, "sound")) {
+        int t, v, i, val = -1, k;
+        const x0x_param_t *d;
+        if (nw != 4)
+            SONG_FAIL("sound PART NAME VALUE");
+        if (!song_param(part, w[2], &t, &v, &i))
+            SONG_FAIL("sound %s: no param '%s'%s", w[1], w[2],
+                      engine_has_voice(part) ? "" : " (this part has no voice yet: only LEVEL REV DLY PAN)");
+        d = engine_param(t, v, i);
+        for (k = 0; d->names && k <= d->max; k++)
+            if (!strcasecmp(d->names[k], w[3]))
+                val = k;
+        if (val < 0 && !song_int(w[3], 0, d->max, &val))
+            SONG_FAIL("sound %s %s: '%s' is not 0..%d%s", w[1], d->name, w[3], d->max, d->names ? " or a label" : "");
+        pref_set(PR(R_ENG, t, v, i), val);
+        run_ms(1);
+        return 0;
+    }
+    SONG_FAIL("%s: not a song command", c);
+}
+
 int main(int argc, char **argv)
 {
     FILE *sc;
-    char line[512], out[400];
+    char line[1024], out[400];
     const char *dir = argc > 2 ? argv[2] : ".";
     int lineno = 0, fails = 0;
     if (argc < 2) {
@@ -1320,7 +1604,20 @@ int main(int argc, char **argv)
             said_count = 0;                             /* (said_none: nothing since this check) */
         } else if (!strcmp(cmd, "echo"))
             printf("%s", line + 5);
-        else {
+        else if (is_song_cmd(cmd)) {                    /* the song commands: words, "..." as one */
+            char lw[1024], err[240], *w[24];
+            int nw;
+            strcpy(lw, line);
+            nw = words(lw, w, 24);
+            if (nw < 0) {
+                printf("line %d: %s\n", lineno, nw == -1 ? "too many words" : nw == -2 ? "a quote is not closed" : "text right after a closing quote");
+                return 2;
+            }
+            if (song_cmd(w, nw, err, sizeof err) < 0) {
+                printf("line %d: %s\n", lineno, err);
+                return 2;
+            }
+        } else {
             printf("line %d: unknown command %s\n", lineno, cmd);
             return 2;
         }
