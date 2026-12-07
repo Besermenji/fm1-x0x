@@ -1,0 +1,58 @@
+# What a render is made of: a TB-3PO line with its settings, the song played from a row for whole bars, the voices.
+load 0
+wait 300
+voices
+# C dorian, from C2, 16 steps over one octave
+line 303A 7 100 40 25 root C2 scale DOR len 16 oct 1
+dumpline 303A
+# the same by the part's number, and the old form: 64 steps, C minor
+line 1 7 80 40 25
+# a two-row song, 2 bars each, from row 2
+pattern 1
+songlen 0
+songrow 1 1 1 1 1 1 1 x2
+songrow 2 2 2 2 2 2 2 x2
+tempo 120
+playsong 2
+expect playing 1
+expect songon 1
+expect songpos 2
+expect ppat0 2
+# two bars on: still the last step of row 2, then row 1 again
+waitbars 2
+expect songpos 2
+wait 200
+expect songpos 1
+expect ppat0 1
+tap PLAY
+expect playing 0
+# waitbars N stop: every step of the bars asked for, a late one at the very end too, and none of the next bar's.
+# NOTES OUT on (GLO's second row) to count them
+tap GLO
+turn SELECT 1
+turn ALGO 1
+tap HOME
+# 303 A at 1/32: only the last step, full swing on it, fast
+pattern 3
+steps 303A ". . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . C2"
+rate 303A 1/32
+tap HOME
+expect view 0
+spin K2 400
+songlen 0
+songrow 1 3 3 3 3 3 3
+tempo 200
+midiclear
+playsong
+waitbars 2 stop
+wait 300
+expect playing 0
+expect noteons 2
+# only the first step: the loop's third pass is not started
+steps 303A "C2 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . ."
+midiclear
+playsong
+waitbars 2 stop
+wait 300
+# (noteons counts from the start: two more)
+expect noteons 4

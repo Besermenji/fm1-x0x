@@ -7,8 +7,8 @@ format (`.x0b`, which changes with `DATA_FORMAT`): a song stays valid when the f
 A song is applied **on top of a base project** and changes only what it names. A restore wipes every object a
 backup leaves out, and the global settings, the PC map and the knob motion are among them, so a song never
 replaces a project: whatever it does not name (the other patterns, swing, FX and master, MIDI channels, motion) stays as
-the base has it. This page covers the step chart, the file, building a backup from it and back, and the simulator
-commands they are made of.
+the base has it. This page covers the step chart, the file, building a backup from it and back, hearing it, and the
+simulator commands they are made of.
 
 ## The step chart
 
@@ -136,6 +136,35 @@ and keep its comments and layout; a missing file starts an empty song. The file 
 applies in the simulator; otherwise it is left as it was, and the reason is given (a line number in it is the edited
 text's).
 
+## Hearing a song
+
+A song or a backup can be heard on the computer, with the firmware's own voices: no FM-1 is needed. The MCP tools
+`render`, `listen` and `line_generate` (BUILDING.md) do it from Claude Code; from the shell:
+
+```
+python3 tools/x0x_song.py render FILE OUTDIR --patterns 1,2 [--bars N]     # OUTDIR/render.wav
+python3 tools/x0x_song.py render FILE OUTDIR --rows all|N|N-M [--bars N]
+    [--tempo BPM] [--parts 303A,STAB] [--click] [--base X0B]
+python3 tools/x0x_song.py generate [--root A1] [--scale MIN] [--length 16] [--octaves 2] [--seed N]
+    [--density 70] [--accent 40] [--slide 25]
+```
+
+**render** takes a song file (applied on the base) or a backup. Give one of:
+
+- **patterns**: each is played for `bars` bars (4), in the order given, all five parts and the bar (swing, FX motion)
+  on that pattern. The song's rows are not used.
+- **rows**: the song's own rows (`all`, one, or a range), for their own length, repeats and mutes included. With
+  `bars`, that many from the first of them, playing on as the song does.
+
+`parts` mutes every part not named; `click` adds a metronome. A render is at most 128 bars, plus 2 s for the tails.
+A part with no voice yet is silent, and the render says which of its patterns hold notes.
+
+**generate** rolls a line with the FM-1's own TB-3PO generator and prints its step chart, ready for a song's `line`.
+The scales are `MIN PHRY HARM MPEN DOR MAJ`; the defaults are the panel's. The seed is printed: the same seed and
+settings give the same line.
+
+`listen` plays a WAV with `afplay` (another program: `X0X_PLAYER`) and `listen_stop` stops it.
+
 ## The simulator's commands
 
 `tools/x0x_song.py` turns a song into these commands, which the host simulator (`host/x0x_host.c`) runs through the
@@ -153,6 +182,10 @@ panel's own code, so they set what the panel would. They work in any script.
 | `dumpline PART` | `rate`, `transpose` and `steps` commands for the part's line: feed them back and the line is the same |
 | `dumpsound PART` | a `sound` command for each of the part's params, its voice's and the mixer's |
 | `dumpsong` | `tempo`, `songlen 0`, a `songrow` for each row and a `pcmap` for each PC set |
+| `line PART SEED DENSITY ACCENT SLIDE [root NOTE] [scale NAME] [len N] [oct N]` | the part's line from TB-3PO; without the four, C minor, 64 steps, one octave. The octave it starts in stays as the pattern had it unless NOTE gives one (`A1`) |
+| `playsong [ROW]` | PLAY on the SONG screen from row ROW |
+| `waitbars N [stop]` | runs to N bars after PLAY (or the last `waitbars`), just short of the next one; `stop` stops there |
+| `voices` | the parts that have a voice |
 
 A refusal prints `line N: why` and stops the script with exit 2.
 
