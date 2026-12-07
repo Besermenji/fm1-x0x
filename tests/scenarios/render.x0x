@@ -1,7 +1,6 @@
-# What a render is made of: a TB-3PO line with its settings, the song played from a row for whole bars, the voices.
+# What a render is made of: a TB-3PO line with its settings, the song played from a row for whole bars.
 load 0
 wait 300
-voices
 # C dorian, from C2, 16 steps over one octave
 line 303A 7 100 40 25 root C2 scale DOR len 16 oct 1
 dumpline 303A

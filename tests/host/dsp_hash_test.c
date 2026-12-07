@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The engine's output bit for bit: bass303 (and the STAB and PAD) rendered over scenarios (notes, accents, slides,
+/* The engine's output bit for bit: bass303 (and the STAB, PAD and SUB) rendered over scenarios (notes, accents, slides,
  * idle gaps, swept pots, every drive / shape, lite, odd block sizes), each hashed (FNV-1a over
  * the float bits, signed zeros included) and compared with tests/host/dsp_hash.golden. A speed-up that is meant to
  * change no sample must leave every hash as it was.
@@ -19,6 +19,7 @@
 #define X0X_DSP_TABLES_DEFINE               /* the tables fxbus.c holds in the firmware */
 #include "bass303.h"
 #include "stab.h"
+#include "sub.h"
 
 #define NB 256
 static uint32_t rng = 0x12345678u;
@@ -250,6 +251,43 @@ static void spad(const char *name, int what, int blk, int seconds)
     result(name, h, total);
 }
 
+/* ---- sub: a line low down (accents, slides, ties, rests) at one REESE, or every knob swept ---- */
+static void ssub(const char *name, int reese, int blk, int sweep, int seconds)
+{
+    static sub_t sb;
+    static float out[NB];
+    uint64_t h = 0xCBF29CE484222325ull;
+    int t = 0, total = 44100 * seconds, step = 0, next = 0, held = 0;
+    ins0 = instr_now();
+    rng = 0x5BB05BB0u ^ (uint32_t)(reese * 7919 + blk * 31 + sweep);
+    sub_init(&sb);
+    sub_set(&sb, SUB_REESE, reese);
+    while (t < total) {
+        int n = blksz(blk);
+        if (n > total - t)
+            n = total - t;
+        if (t >= next) {
+            if ((rnd() % 4) == 0 && held) {
+                sub_note_off(&sb);
+                held = 0;
+            } else if ((rnd() % 3) != 0) {          /* else a tie: nothing new */
+                int note = 24 + (int)(rnd() % 24), acc = (rnd() % 3) == 0, sl = (rnd() % 3) == 0;
+                sub_note_on(&sb, note, acc, sl && held);
+                held = 1;
+            }
+            next = t + 5292;
+            if (sweep && (++step % 2) == 0) {
+                int p = (int)(rnd() % SUB_NPARAMS);
+                sub_set(&sb, p, (int)(rnd() % (unsigned)(sub_param(p)->max + 1)));
+            }
+        }
+        sub_render(&sb, out, n);
+        h = fnv(h, out, n);
+        t += n;
+    }
+    result(name, h, total);
+}
+
 static void scenarios(void)
 {
     nsc = 0;
@@ -277,6 +315,10 @@ static void scenarios(void)
     spad("pad_noise_drone", PAD_DRONE, 256, 8);
     spad("pad_riser", PAD_RISER, 37, 6);
     spad("pad_swept", PAD_SWEPT, 0, 8);
+    ssub("sub_sine", 0, 0, 0, 6);
+    ssub("sub_reese_sweep", 127, 37, 1, 8);
+    ssub("sub_mid_blk1", 64, 1, 0, 2);
+    ssub("sub_swept_blk256", 64, 256, 1, 8);
 }
 
 int main(int argc, char **argv)

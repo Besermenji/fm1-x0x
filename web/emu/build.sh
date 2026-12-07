@@ -9,7 +9,7 @@ mkdir -p build/gen build/emu
 [ -f build/gen/felucca_font.h ] || python3 tools/gen_font.py build/gen/felucca_font.h >/dev/null
 [ -f build/gen/x0x_dsp_tables.h ] || python3 tools/gen_dsp_tables.py build/gen/x0x_dsp_tables.h >/dev/null
 python3 tools/gen_words.py firmware/words.tsv web/words build/gen/ann_words.h >/dev/null
-U="firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c
+U="firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/sub.c firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c
    firmware/src/seq/pattern.c firmware/src/seq/motion.c firmware/src/app/engine.c"
 # shellcheck disable=SC2086
 emcc -O2 -ffp-contract=off -std=gnu99 -Wall -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \

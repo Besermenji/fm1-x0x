@@ -24,6 +24,11 @@ void pattern_init(pattern_t *p, uint32_t seed_a, uint32_t seed_b)
             bp->gen.accent = 30;
             bp->gen.slide = 10;
         }
+        if (b == PART_SUB) {          /* the low end: few notes under the 303's line */
+            bp->gen.density = 30;
+            bp->gen.accent = 15;
+            bp->gen.slide = 20;
+        }
         if (b == PART_PAD) {          /* long chords: very few of them, none slid */
             bp->gen.density = 15;
             bp->gen.accent = 10;

@@ -181,7 +181,6 @@ refused("song\n" + "row 1 1 1 1 1 1\n" * 193, 194, "more than 192")
 refused("pc 128 1\n", 1, "pc")
 refused("pc 1 33\n", 1, "pc pattern")
 refused("# c\n\nsound 303A Foo 1\n", 3, "no param 'Foo'", sim=True)
-refused("sound SUB Cutoff 1\n", 1, "no voice yet", sim=True)
 refused("sound 303A Cutoff 200\n", 1, "is not 0..127", sim=True)
 refused("sound 303A Wave Tri\n", 1, "or a label", sim=True)
 refused("sound STAB Shape Dorian\n", 1, "or a label", sim=True)
@@ -198,6 +197,17 @@ check(dict(re.findall(r"^sound PAD (\S+) (\S+)$", xs.run(back, ["dumpsound PAD"]
 refused("sound PAD Rise 9\n", 1, "or a label", sim=True)
 refused("sound PAD Rise 3\n", 1, "or a label", sim=True)      # (not the fourth label, 4 bars)
 refused("sound STAB Rise 8\n", 1, "no param 'Rise'", sim=True)
+
+# the SUB's sound: its knobs by name, and dumpsound's lines build it again
+sub = xs.parse("sound SUB Reese 90\nsound SUB Glide 40\nsound SUB Drive 30\n", "sub.x0s")
+out = xs.run(sub, ["dumpsound SUB"])
+got = dict(re.findall(r"^sound SUB (\S+) (\S+)$", out, re.M))
+check(len(got) == 16 and got.get("Reese") == "90" and got.get("Glide") == "40" and got.get("Drive") == "30",
+      f"SUB Reese 90, Glide 40 read back: 12 knobs and the mixer's 4 ({len(got)})")
+back = xs.parse("".join(f"sound SUB {k} {v}\n" for k, v in got.items()), "back.x0s")
+check(dict(re.findall(r"^sound SUB (\S+) (\S+)$", xs.run(back, ["dumpsound SUB"]), re.M)) == got,
+      "dumpsound SUB round trips")
+refused("sound SUB Shape m7\n", 1, "no param 'Shape'", sim=True)
 
 # the simulator refuses the same on its own (its message names its line)
 for cmd, why in [("pattern 33", "pattern N"), ('steps 303A "C2 H2"', "bad step"), ('steps SUB "C9"', "range"),

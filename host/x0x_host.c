@@ -28,7 +28,6 @@
  *   playsong [ROW]               PLAY on the SONG screen from row ROW (1); refused while playing or with no rows
  *   waitbars N [stop]            run to N bars after PLAY (or after the last waitbars), just short of the next one;
  *                                stop: and stop there, before the next bar's first step
- *   voices                       print the parts that have a voice
  *   hold PART N1 N2 N3 N4        PART's line: four notes, each held 16 steps with ties (for a pad)
  *   -- a song's fields, as the panel sets them (docs/SONGS.md; PART: 303A 303B STAB SUB PAD, in the part's shown pattern) --
  *   pattern N                    show pattern N (1-32) on every part (stopped)
@@ -39,7 +38,7 @@
  *                                R repeats (1-8), the parts muted
  *   pcmap PC PAT                 PC (0..127) plays pattern PAT (1-32), "-" nothing
  *   sound PART NAME VALUE        a sound param by its screen name (a number, or a switch's label); the part's voice, then
- *                                the mixer (LEVEL REV DLY PAN). SUB has no voice yet
+ *                                the mixer (LEVEL REV DLY PAN)
  *   dumpline PART | dumpsound PART | dumpsong   the line / sound / tempo, song and PC map as the commands above
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
  *   peakreset                    restart the output peak (expect peak_db_min / peak_db_max)
@@ -998,8 +997,8 @@ static int song_int(const char *s, int lo, int hi, int *v)
 /* the sound param NAME of PART (its voice's, then the mixer's): target, voice, index; 0 if there is none */
 static int song_param(int part, const char *name, int *t, int *v, int *i)
 {
-    int k, tt = part < NBASS ? T_303 : engine_has_voice(part) ? T_SYN : -1;
-    for (k = 0; tt >= 0 && k < NPARAMS_MAX; k++) {
+    int k, tt = part < NBASS ? T_303 : T_SYN;
+    for (k = 0; k < NPARAMS_MAX; k++) {
         const x0x_param_t *d = tt == T_SYN && k == SYN_TAG ? 0 : engine_param(tt, part, k);
         if (d && !strcasecmp(d->name, name)) {
             *t = tt, *v = part, *i = k;
@@ -1037,7 +1036,7 @@ static int is_song_cmd(const char *c)
 {
     static const char *const N[] = {"pattern", "steps", "rate", "transpose", "tempo", "songlen", "songrow", "pcmap",
                                     "sound", "dumpline", "dumpsound", "dumpsong",
-                                    "line", "playsong", "waitbars", "voices"};
+                                    "line", "playsong", "waitbars"};
     unsigned i;
     for (i = 0; i < sizeof N / sizeof N[0]; i++)
         if (!strcmp(c, N[i]))
@@ -1166,16 +1165,6 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
             seq_stop(&seq);
             run_ms(12);
         }
-        return 0;
-    }
-    if (!strcmp(c, "voices")) {
-        static const char *const N[NPARTS] = {"303A", "303B", "STAB", "SUB", "PAD"};
-        int i;
-        printf("voices:");
-        for (i = 0; i < NPARTS; i++)
-            if (engine_has_voice(i))
-                printf(" %s", N[i]);
-        printf("\n");
         return 0;
     }
     if (!strcmp(c, "pattern")) {
@@ -1311,8 +1300,7 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
         return 0;
     }
     if (!strcmp(c, "dumpsound")) {
-        if (engine_has_voice(part))
-            song_print_params(part, part < NBASS ? T_303 : T_SYN, part >= NBASS);
+        song_print_params(part, part < NBASS ? T_303 : T_SYN, part >= NBASS);
         song_print_params(part, T_MIX, 0);
         return 0;
     }
@@ -1322,8 +1310,7 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
         if (nw != 4)
             SONG_FAIL("sound PART NAME VALUE");
         if (!song_param(part, w[2], &t, &v, &i))
-            SONG_FAIL("sound %s: no param '%s'%s", w[1], w[2],
-                      engine_has_voice(part) ? "" : " (this part has no voice yet: only LEVEL REV DLY PAN)");
+            SONG_FAIL("sound %s: no param '%s'", w[1], w[2]);
         d = engine_param(t, v, i);
         for (k = 0; d->names && k <= d->max; k++)
             if (!strcasecmp(d->names[k], w[3]))
