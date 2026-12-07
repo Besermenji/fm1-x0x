@@ -73,7 +73,7 @@ read back a song's fields, are in [docs/SONGS.md](docs/SONGS.md).
 ## MCP server
 
 `tools/x0x_mcp.py` is an MCP server (standard library only, JSON-RPC over stdio) that lets Claude Code run
-builds, tests and simulator runs, and work on [song files](docs/SONGS.md), as tools. `.mcp.json` registers it as
+builds, tests and simulator runs, and work on [song files](docs/SONGS.md) and hear them, as tools. `.mcp.json` registers it as
 `x0x`: Claude Code asks once to approve it, then `/mcp` lists it. `build_firmware` runs `./build.sh` with the
 `PYTHON` from the environment: set `X0X_PYTHON` in your shell to a Python with Pillow and raqm (see
 Prerequisites); unset, it is `python3`.
@@ -91,8 +91,12 @@ Prerequisites); unset, it is `python3`.
 | `song_show` | a song or a backup: one `pattern` as a step grid, or the whole as song text and grids |
 | `line_write` | a part's step chart (and rate, transpose) set in a pattern of a song file; a refused edit changes nothing |
 | `sound_set` | a sound param set in a song file; a refused edit changes nothing |
+| `render` | a song or a backup to a WAV: `patterns` or the song's `rows`, with its peak and RMS |
+| `listen` | plays a WAV on this machine (`afplay`, or `X0X_PLAYER`) and returns at once |
+| `listen_stop` | stops it |
+| `line_generate` | a TB-3PO line as a step chart, for `line_write` |
 
-The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. None of the tools touches an FM-1.
+The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's and a render's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. None of the tools touches an FM-1.
 
 ## Install
 

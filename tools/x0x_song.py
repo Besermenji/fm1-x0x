@@ -7,16 +7,20 @@ what it names. This module parses it (refusing what the simulator would, with th
 simulator's script, and runs that. The simulator (host/x0x_host.c, host/chart.c) is the authority on step charts
 and param names; the chart rules here are the same, so a bad chart is refused before the simulator runs.
 It also builds a backup (.x0b, tools/x0x_backup.py) from a song, reads a backup back into one, and edits a song
-file's lines and sounds. Standard library only.
+file's lines and sounds, renders a song or a backup to a WAV, and rolls TB-3PO lines. Standard library only.
 
   python3 tools/x0x_song.py script SONG      the simulator script a song compiles to
   python3 tools/x0x_song.py check SONG       parse it and apply it in the simulator (needs build/host/x0x_host)
   python3 tools/x0x_song.py build SONG OUT.x0b [--base X0B] [--overwrite]     the backup the FM-1 restores
   python3 tools/x0x_song.py import X0B OUT.x0s [--base X0B] [--overwrite]     a backup as a song
   python3 tools/x0x_song.py show FILE [--pattern N] [--base X0B]              a song's or a backup's contents
+  python3 tools/x0x_song.py render FILE OUTDIR (--patterns 1,2 | --rows all) [--bars N] [--tempo BPM]
+                                   [--parts 303A,STAB] [--click] [--base X0B]   OUTDIR/render.wav
+  python3 tools/x0x_song.py generate [--root A1] [--scale MIN] [--length 16] [--seed N] ...   a TB-3PO chart
 """
 import argparse
 import os
+import random
 import re
 import subprocess
 import sys
@@ -33,6 +37,7 @@ PARTS = ("303A", "303B", "STAB", "SUB", "PAD")
 RATES = ("1/16", "1/16T", "1/32", "1/8T")
 NPAT, NPC, NSONG, MAXSTEPS = 32, 128, 192, 64
 NOTE_MIN, NOTE_MAX = 12, 108            # C0 .. C8
+MAXBARS = 128                           # a render's length
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 LETTER_SEMI = {"A": 9, "B": 11, "C": 0, "D": 2, "E": 4, "F": 5, "G": 7}
 NOTE_RE = re.compile(r"([A-G])(#?)(-?\d{1,3})")
@@ -255,20 +260,22 @@ def parse(text, name="song"):
     return sg
 
 
-def to_script(sg, extra=(), pre=()):
-    """(the simulator script text, the song line of each of its lines: None for the lead-in, PRE's and EXTRA's)."""
-    lines = [("wait 300", None)] + [(c, None) for c in pre] + list(sg.script) + [(c, None) for c in extra]
+def to_script(sg, extra=(), pre=(), first=()):
+    """(the simulator script text, the song line of each of its lines: None for the lead-in, PRE's and EXTRA's).
+    FIRST's commands go before everything, the lead-in's wait too."""
+    lines = [(c, None) for c in first] + [("wait 300", None)] + [(c, None) for c in pre] + list(sg.script) \
+        + [(c, None) for c in extra]
     return "".join(c + "\n" for c, _ in lines), [a for _, a in lines]
 
 
-def run(sg, extra=(), outdir=None, pre=()):
+def run(sg, extra=(), outdir=None, pre=(), first=()):
     """Apply the song in the simulator (after PRE's commands), then EXTRA's (dumps, expects). Returns its stdout; a
     refusal of the
     simulator is a SongError naming the song's line. Its files (the script, midi_out.txt) go to OUTDIR if given, else
     to a directory that is removed after."""
     if not HOST.exists():
         raise SongError("the simulator is not built: sh host/build_host.sh")
-    script, lines = to_script(sg, extra, pre)
+    script, lines = to_script(sg, extra, pre, first)
     with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
         od = Path(outdir) if outdir else Path(tmp)
         try:
@@ -402,6 +409,7 @@ class Project:
     tempo: float
     rows: list                                      # Row
     pcs: dict                                       # PC -> pattern, the ones set
+    voices: tuple = ()                              # the parts that have a voice
 
 
 def dump(x0b=None, sg=None):
@@ -410,7 +418,7 @@ def dump(x0b=None, sg=None):
     ask = []
     for n in range(1, NPAT + 1):
         ask += [f"pattern {n}"] + [f"dumpline {p}" for p in PARTS]
-    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong"]
+    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong", "voices"]
     with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
         out = run(sg or Song(name=str(x0b or "the factory project")), ask, tmp, _restore(tmp, image))
     got = {k: [] for k in ("rate", "transpose", "steps", "sound", "tempo", "songlen", "songrow", "pcmap")}
@@ -433,7 +441,10 @@ def dump(x0b=None, sg=None):
     # rows and PCs: the song file's own statements by other names
     song = parse("\n".join(["song"] + ["row " + ln.split(None, 2)[2] for ln in got["songrow"]]
                            + ["pc" + ln[len("pcmap"):] for ln in got["pcmap"]]), "dumpsong")
-    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs)
+    voices = re.search(r"^voices:(.*)$", out, re.M)
+    if not voices:
+        raise SongError("the simulator names no voices (rebuild it: sh host/build_host.sh)")
+    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs, tuple(voices[1].split()))
 
 
 def diff(proj, base):
@@ -538,6 +549,125 @@ def show(path, pattern=None, base=None):
     for n in sorted(sg.patterns):
         out += f"\npattern {n}\n{grid(proj.lines[n], [p for p in PARTS if p in sg.patterns[n]])}\n"
     return out
+
+
+# ------------------------------------------------------------------ hearing it ---
+def _row_range(rows, total):
+    """(first, last), 1-based, of 'all', 'N' or 'N-M' in a song of TOTAL rows."""
+    if not total:
+        raise SongError("the song has no rows: give patterns instead")
+    if str(rows).lower() == "all":
+        return 1, total
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", str(rows))
+    a, b = (int(m[1]), int(m[2] or m[1])) if m else (0, 0)
+    if not 1 <= a <= b <= total:
+        raise SongError(f"rows: '{rows}' is not all, N or N-M within 1..{total}")
+    return a, b
+
+
+def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=None, parts=None, click=False):
+    """OUT_DIR/render.wav: a song (.x0s, on BASE) or a backup (.x0b) as it plays. PATTERNS: each for BARS bars (4), in
+    the order given. ROWS ('all', 'N', 'N-M'): the song's own rows from N, BARS bars or the rows' own length. PARTS: only
+    these are heard. Returns (the WAV's path, what to say about it: a list of lines)."""
+    src, out_dir = Path(src), Path(out_dir)
+    if (patterns is None) == (rows is None):
+        raise SongError("give patterns or rows, one of them")
+    if bars is not None and not 1 <= bars <= MAXBARS:
+        raise SongError(f"bars: '{bars}' is not 1..{MAXBARS}")
+    if tempo is not None and not (20 <= tempo <= 275 and round(tempo, 1) == tempo):
+        raise SongError("tempo: 20..275, one decimal at most")
+    if parts is not None and not parts:
+        raise SongError("parts: name at least one")
+    heard = PARTS if parts is None else tuple(dict.fromkeys(_part_name(p) for p in parts))
+    if src.suffix.lower() == ".x0b":
+        if base:
+            raise SongError("a backup is rendered as it is: base goes with a song")
+        sg, base = Song(name=src.name), src
+    else:
+        try:
+            sg = parse(src.read_text("utf-8"), src.name)
+        except (OSError, UnicodeDecodeError) as e:
+            raise SongError(f"{src}: {e}") from None
+    proj = dump(base, sg)                           # the lines, the rows and the voices, as they will play
+    unheard = tuple(p for p in PARTS if p not in heard)
+
+    def mutes(r):
+        return tuple(p for p in PARTS if p in r.mute or p in unheard)
+
+    if patterns is not None:
+        if not patterns or any(not 1 <= n <= NPAT for n in patterns):
+            raise SongError(f"patterns: 1..{NPAT}, at least one")
+        each = 4 if bars is None else bars
+        total, start = each * len(patterns), 1
+        if total > MAXBARS:
+            raise SongError(f"{total} bars: a render takes at most {MAXBARS}")
+        played = []                                 # a throwaway song: a row plays a pattern 1 to 8 times
+        for n in patterns:
+            played += [Row((n,) * 6, min(8, each - k), unheard) for k in range(0, each, 8)]
+        script = ["songlen 0"] + [f"songrow {i} {_row_words(r)}" for i, r in enumerate(played, 1)]
+    else:
+        start, last = _row_range(rows, len(proj.rows))
+        chosen = proj.rows[start - 1:last]
+        total = sum(r.rep for r in chosen) if bars is None else bars
+        if total > MAXBARS:
+            raise SongError(f"{total} bars: a render takes at most {MAXBARS} (give bars, or fewer rows)")
+        # BARS past the chosen rows plays on, as the song does: into the next ones, then from row 1
+        order, played, left, i = proj.rows, [], total, start - 1
+        while left > 0:
+            played.append(order[i % len(order)])
+            left -= order[i % len(order)].rep
+            i += 1
+        script = [f"songrow {i} {_row_words(Row(r.pats, r.rep, mutes(r)))}" for i, r in enumerate(proj.rows, 1)
+                  if mutes(r) != r.mute]
+
+    extra = ([f"tempo {tempo:g}"] if tempo is not None else []) + script + (["click on"] if click else []) \
+        + ["wav render.wav", f"playsong {start}", f"waitbars {total} stop", "wait 2000", "wavstop"]
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise SongError(f"{out_dir}: {e}") from None
+    wav = out_dir / "render.wav"
+    wav.unlink(missing_ok=True)
+    run(sg, extra, out_dir, _restore(out_dir, read_backup(base) if base else None), first=["load 0"])
+    if not wav.is_file():
+        raise SongError(f"{sg.name}: the simulator wrote no WAV")
+
+    bpm = proj.tempo if tempo is None else tempo
+    what = f"patterns {' '.join(map(str, patterns))}" if patterns is not None else f"rows from {start}"
+    notes = [f"{what}: {total} bars at {bpm:g} BPM" + (f", only {' '.join(heard)}" if unheard else "")]
+    for i, p in enumerate(PARTS):
+        if p in proj.voices or p not in heard:
+            continue
+        got = sorted({r.pats[i] for r in played
+                      if p not in r.mute and any(t != "." for t in proj.lines[r.pats[i]][p][0].split() if t != "|")})
+        if got:
+            notes.append(f"warning: {p} has notes in pattern {' '.join(map(str, got))} but no voice yet: silent here")
+    notes += [n for n in (unsaved_note(base),) if n]
+    return wav, notes
+
+
+def line_generate(root="A1", scale="MIN", length=16, octaves=2, seed=None, density=70, accent=40, slide=25):
+    """(chart, seed): a TB-3PO line from the firmware's own generator. The same settings and seed give the same line;
+    without a seed one is picked. The defaults are the panel's."""
+    if seed is None:
+        seed = random.randrange(1, 100000)
+    for what, v, lo, hi in (("length", length, 1, MAXSTEPS), ("octaves", octaves, 1, 3), ("seed", seed, 0, 2**32 - 1),
+                            ("density", density, 0, 100), ("accent", accent, 0, 100), ("slide", slide, 0, 100)):
+        if not lo <= v <= hi:
+            raise SongError(f"{what}: '{v}' is not {lo}..{hi}")
+    for what, word in (("root", root), ("scale", scale)):
+        if not re.fullmatch(r"[A-Za-z0-9#]+", word):    # (it goes into the script; the simulator knows the names)
+            raise SongError(f"{what}: '{word}' is not a name")
+    out = run(Song(name="line_generate"),
+              [f"line 303A {seed} {density} {accent} {slide} root {root} scale {scale} len {length} oct {octaves}",
+               "dumpline 303A"])
+    m = re.search(r'^steps 303A "(.*)"$', out, re.M)
+    if not m:
+        raise SongError("the simulator gave no line (rebuild it: sh host/build_host.sh)")
+    try:
+        return chart_canon(m[1]), seed
+    except ValueError as e:                             # (a root up high: notes past C8)
+        raise SongError(f"this line does not fit in a chart: {e}") from None
 
 
 # ------------------------------------------------------------- editing a song file ---
@@ -707,9 +837,29 @@ def main(argv):
             sp.add_argument("--overwrite", action="store_true", help="replace OUT if it is there")
         if cmd == "show":
             sp.add_argument("--pattern", type=int, metavar="N")
+    sp = sub.add_parser("render")
+    sp.add_argument("file")
+    sp.add_argument("outdir")
+    sp.add_argument("--base", metavar="X0B")
+    sp.add_argument("--patterns", type=lambda v: [int(n) for n in v.split(",")], metavar="N,N")
+    sp.add_argument("--rows", metavar="all|N|N-M")
+    sp.add_argument("--bars", type=int)
+    sp.add_argument("--tempo", type=float)
+    sp.add_argument("--parts", type=lambda v: v.split(","), metavar="P,P")
+    sp.add_argument("--click", action="store_true")
+    sp = sub.add_parser("generate")
+    for name, kind in (("root", str), ("scale", str), ("length", int), ("octaves", int), ("seed", int),
+                       ("density", int), ("accent", int), ("slide", int)):
+        sp.add_argument("--" + name, type=kind)
     a = ap.parse_args(argv[1:])
     try:
-        if a.cmd == "import":
+        if a.cmd == "render":
+            wav, notes = render(a.file, a.outdir, a.base, a.patterns, a.rows, a.bars, a.tempo, a.parts, a.click)
+            print("\n".join([str(wav)] + notes))
+        elif a.cmd == "generate":
+            chart, seed = line_generate(**{k: v for k, v in vars(a).items() if k != "cmd" and v is not None})
+            print(f"seed {seed}: {chart}")
+        elif a.cmd == "import":
             print(import_file(a.x0b, a.out, a.base, a.overwrite))
         elif a.cmd == "show":
             sys.stdout.write(show(a.file, a.pattern, a.base))

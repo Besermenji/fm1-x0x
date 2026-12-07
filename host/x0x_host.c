@@ -20,7 +20,15 @@
  *   wav FILE | wavstop           start / stop recording the output
  *   click on|off                 a metronome in the recording only (not in the output the tests check): a beat's
  *                                click from the moment it plays, higher on a bar's first
- *   line PART SEED DENSITY ACCENT SLIDE   PART's line on its pattern: 64 steps from TB-3PO in C minor, one octave
+ *   line PART SEED DENSITY ACCENT SLIDE [root NOTE] [scale NAME] [len N] [oct N]   PART's line on its pattern from
+ *                                TB-3PO (PART: a name or 0-4; the three: 0-100). Without them: C minor, 64 steps, one
+ *                                octave. NOTE: C..B, with an octave (A1) to move the line there; NAME: MIN PHRY HARM
+ *                                MPEN DOR MAJ; len 1-64; oct 1-3 octaves. The octave it starts
+ *                                in stays as the pattern had it unless NOTE gives one
+ *   playsong [ROW]               PLAY on the SONG screen from row ROW (1); refused while playing or with no rows
+ *   waitbars N [stop]            run to N bars after PLAY (or after the last waitbars), just short of the next one;
+ *                                stop: and stop there, before the next bar's first step
+ *   voices                       print the parts that have a voice
  *   hold PART N1 N2 N3 N4        PART's line: four notes, each held 16 steps with ties (for a pad)
  *   -- a song's fields, as the panel sets them (docs/SONGS.md; PART: 303A 303B STAB SUB PAD, in the part's shown pattern) --
  *   pattern N                    show pattern N (1-32) on every part (stopped)
@@ -538,6 +546,7 @@ static void boot(void)
 static int click_on;
 static uint32_t click_pos;
 static int click_was_playing;
+static double bar_mark_ms;                           /* waitbars counts from here: the transport's first block */
 static float click_sample(void)
 {
     const uint32_t beat = (uint32_t)(44100.0f * 60.0f / seq_tempo(&seq) + 0.5f), at = click_pos % beat;
@@ -565,7 +574,7 @@ static void run_ms(uint32_t ms)
                 cc_block_max = cc_block;
             engine_volume(blk, 256);
             if (seq.playing && !click_was_playing)       /* its first step is at this block's start */
-                click_pos = 0;
+                click_pos = 0, bar_mark_ms = audio_due_ms;
             click_was_playing = seq.playing;
 #ifdef X0X_WEB
             web_audio(blk, 256);                         /* the browser build: to the AudioWorklet */
@@ -1027,7 +1036,8 @@ static void song_print_params(int part, int t, int skip_tag)
 static int is_song_cmd(const char *c)
 {
     static const char *const N[] = {"pattern", "steps", "rate", "transpose", "tempo", "songlen", "songrow", "pcmap",
-                                    "sound", "dumpline", "dumpsound", "dumpsong"};
+                                    "sound", "dumpline", "dumpsound", "dumpsong",
+                                    "line", "playsong", "waitbars", "voices"};
     unsigned i;
     for (i = 0; i < sizeof N / sizeof N[0]; i++)
         if (!strcmp(c, N[i]))
@@ -1037,12 +1047,137 @@ static int is_song_cmd(const char *c)
 
 #define SONG_FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); return -1; } while (0)
 
+/* a root for TB-3PO: C..B, '#', and an octave 0-5 (-1: none given); 0 if S is none */
+static int line_root(const char *s, int *root, int *oct)
+{
+    static const int8_t SEMI[7] = {9, 11, 0, 2, 4, 5, 7};          /* A..G */
+    int c = toupper((unsigned char)*s), r;
+    if (c < 'A' || c > 'G')
+        return 0;
+    r = SEMI[c - 'A'];
+    if (*++s == '#') {
+        if (c == 'E' || c == 'B')
+            return 0;
+        r++, s++;
+    }
+    *oct = -1;
+    if (*s && (!(*s >= '0' && *s <= '5') || s[1]))
+        return 0;
+    if (*s)
+        *oct = *s - '0';
+    *root = r;
+    return 1;
+}
+
+/* line PART SEED DENSITY ACCENT SLIDE [root NOTE] [scale NAME] [len N] [oct N]: 0 done, -1 refused */
+static int line_cmd(char **w, int nw, char *err, int errlen)
+{
+    int part, i, v[3], len = 64, root = 0, base = -1, scale = 0, range = 1;
+    unsigned long seed;
+    char *e;
+    bpart_t *bp;
+    if (nw < 6 || (nw - 6) % 2)
+        SONG_FAIL("line PART SEED DENSITY ACCENT SLIDE [root NOTE] [scale NAME] [len N] [oct N]");
+    if ((part = song_part(w[1])) < 0 && !song_int(w[1], 0, NPARTS - 1, &part))
+        SONG_FAIL("line: no part '%s'", w[1]);
+    seed = strtoul(w[2], &e, 10);
+    if (!isdigit((unsigned char)w[2][0]) || *e || seed > 0xFFFFFFFFul)
+        SONG_FAIL("line: seed '%s' is not a number", w[2]);
+    for (i = 0; i < 3; i++)
+        if (!song_int(w[3 + i], 0, 100, &v[i]))
+            SONG_FAIL("line: density, accent and slide are 0..100, not '%s'", w[3 + i]);
+    for (i = 6; i < nw; i += 2) {
+        if (!strcmp(w[i], "root")) {
+            if (!line_root(w[i + 1], &root, &base))
+                SONG_FAIL("line: root '%s' is not C..B (with an octave 0..5: A1)", w[i + 1]);
+        } else if (!strcmp(w[i], "scale")) {
+            for (scale = 0; scale < TB3PO_NSCALES && strcasecmp(TB3PO_SCALE_NAMES[scale], w[i + 1]); scale++)
+                ;
+            if (scale == TB3PO_NSCALES)
+                SONG_FAIL("line: no scale '%s' (MIN PHRY HARM MPEN DOR MAJ)", w[i + 1]);
+        } else if (!strcmp(w[i], "len")) {
+            if (!song_int(w[i + 1], 1, NSTEPS, &len))
+                SONG_FAIL("line: len is 1..%d", NSTEPS);
+        } else if (!strcmp(w[i], "oct")) {
+            if (!song_int(w[i + 1], 1, 3, &range))
+                SONG_FAIL("line: oct is 1..3 octaves");
+        } else
+            SONG_FAIL("line: '%s': expected root, scale, len or oct", w[i]);
+    }
+    bp = &proj.pat[seq.ppat[part]].part[part];
+    bp->len = (uint8_t)len;
+    bp->gen.root = (uint8_t)root;
+    bp->gen.scale = (uint8_t)scale;
+    if (base >= 0)
+        bp->gen.base_oct = (uint8_t)base;
+    bp->gen.oct_range = (uint8_t)range;
+    bp->gen.seed = (uint32_t)seed;
+    bp->gen.density = (uint8_t)v[0];
+    bp->gen.accent = (uint8_t)v[1];
+    bp->gen.slide = (uint8_t)v[2];
+    tb3po_generate(bp);
+    mark_dirty();
+    return 0;
+}
+
+static void tap_button(int i)                        /* as 'tap' */
+{
+    held_btn |= 1u << i;
+    run_ms(40);
+    held_btn &= ~(1u << i);
+    run_ms(40);
+}
+
 /* one song command (W[0] its name): 0 done, -1 refused (ERR why) */
 static int song_cmd(char **w, int nw, char *err, int errlen)
 {
     const char *c = w[0];
     int part = -1, n;
     bpart_t *bp = 0;
+    if (!strcmp(c, "line"))
+        return line_cmd(w, nw, err, errlen);
+    if (!strcmp(c, "playsong")) {
+        n = 1;
+        if (nw > 2 || (nw == 2 && !song_int(w[1], 1, NSONG, &n)))
+            SONG_FAIL("playsong [ROW]: ROW is 1..%d", NSONG);
+        if (seq.playing)
+            SONG_FAIL("playsong: stop first");
+        if (n > song()->len)
+            SONG_FAIL("playsong %d: the song has %d rows", n, song()->len);
+        set_view(V_SONG);
+        ui.song_sel = (uint8_t)(n - 1);
+        ui.rec = 0;                               /* REC would write the song */
+        run_ms(40);                               /* the UI sees the screen: PLAY plays the song */
+        tap_button(B_PLAY);
+        return 0;
+    }
+    if (!strcmp(c, "waitbars")) {
+        int stop = nw == 3 && !strcmp(w[2], "stop");
+        if ((nw != 2 && !stop) || !song_int(w[1], 1, 1024, &n))
+            SONG_FAIL("waitbars N [stop]: N is 1..1024");
+        if (!seq.playing)
+            SONG_FAIL("waitbars: not playing");
+        bar_mark_ms += (double)n * 240000.0 / (double)seq_tempo(&seq);
+        /* to the block the bar line falls in, not rendered yet (0.5 ms of slack for the rounding): a STOP asked now is
+         * taken at its start, before the next bar's first step, and the bar's own late (swung) steps have played */
+        while (audio_due_ms + 256.0 * 1000.0 / 44100.0 + 0.5 < bar_mark_ms)
+            run_ms(1);
+        if (stop) {
+            seq_stop(&seq);
+            run_ms(12);
+        }
+        return 0;
+    }
+    if (!strcmp(c, "voices")) {
+        static const char *const N[NPARTS] = {"303A", "303B", "STAB", "SUB", "PAD"};
+        int i;
+        printf("voices:");
+        for (i = 0; i < NPARTS; i++)
+            if (engine_has_voice(i))
+                printf(" %s", N[i]);
+        printf("\n");
+        return 0;
+    }
     if (!strcmp(c, "pattern")) {
         int p;
         if (nw != 2 || !song_int(w[1], 1, NPAT, &p))
@@ -1461,24 +1596,6 @@ int main(int argc, char **argv)
             mark_dirty();
         } else if (!strcmp(cmd, "click")) {
             click_on = !strcmp(a, "on");
-        } else if (!strcmp(cmd, "line")) {              /* line PART SEED DENSITY ACCENT SLIDE */
-            int part = atoi(a);
-            bpart_t *bp;
-            if (part < 0 || part >= NPARTS) {
-                printf("line %d: no part %s\n", lineno, a);
-                return 2;
-            }
-            bp = &proj.pat[seq.ppat[part]].part[part];
-            bp->len = 64;
-            bp->gen.root = 0;                             /* C */
-            bp->gen.scale = 0;                            /* minor */
-            bp->gen.oct_range = 1;
-            bp->gen.seed = (uint32_t)atoi(b);
-            bp->gen.density = (uint8_t)atoi(c);
-            bp->gen.accent = (uint8_t)atoi(line_d);
-            bp->gen.slide = (uint8_t)atoi(line_e);
-            tb3po_generate(bp);
-            mark_dirty();
         } else if (!strcmp(cmd, "hold")) {              /* hold PART N1 N2 N3 N4 */
             int part = atoi(a), notes[4], st;
             bpart_t *bp;

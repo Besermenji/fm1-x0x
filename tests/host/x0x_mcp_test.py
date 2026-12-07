@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """tools/x0x_mcp.py over its stdio: the handshake, a tool list, an unknown tool, bad arguments, a scenario run
-(its screenshot comes back as a PNG), a render compared with itself and with a copy changed by one sample, and the
-song tools on a copy of a made-up song."""
+(its screenshot comes back as a PNG), a render compared with itself and with a copy changed by one sample, the
+song tools on a copy of a made-up song, renders of made-up songs, TB-3PO lines, and listen with a stand-in for the
+player (nothing is heard)."""
 import base64
 import json
 import os
@@ -11,12 +12,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import x0x_backup                                # noqa: E402
 import x0x_mcp                                   # noqa: E402  (the pieces that can be checked without a process)
+import x0x_song                                  # noqa: E402
 fails = []
 
 
@@ -26,8 +29,15 @@ def check(ok, what):
         fails.append(what)
 
 
+# listen's player in these tests: it notes its process and the file, then waits to be stopped
+stand = Path(tempfile.mkdtemp(prefix="x0x_mcp_player"))
+player, played = stand / "player.sh", stand / "played.txt"
+player.write_text(f'#!/bin/sh\necho "$$ $1" >> "{played}"\nexec sleep 60\n')
+player.chmod(0o755)
+
 p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
-                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                     env=dict(os.environ, X0X_PLAYER=str(player)))
 nid = 0
 
 
@@ -48,6 +58,30 @@ def call(name, args):
     return send("tools/call", {"name": name, "arguments": args})
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def players():
+    """The (pid, file) of each player started."""
+    deadline = time.time() + 5
+    while not played.exists() and time.time() < deadline:
+        time.sleep(0.02)
+    return [(int(a), b) for a, b in (ln.split(" ", 1) for ln in played.read_text().splitlines())]
+
+
+def loudest(path, a, b):
+    """The loudest sample from A to B seconds."""
+    with wave.open(str(path), "rb") as w:
+        w.setpos(int(a * w.getframerate()))
+        raw = w.readframes(int((b - a) * w.getframerate()))
+    return max(abs(int.from_bytes(raw[i:i + 2], "little", signed=True)) for i in range(0, len(raw), 2))
+
+
 try:
     r = send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}})
     check(r["result"]["protocolVersion"] == "2025-03-26" and r["result"]["serverInfo"]["name"] == "x0x",
@@ -59,8 +93,9 @@ try:
     r = send("tools/list")
     tools = {t["name"]: t for t in r["result"]["tools"]}
     want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render",
-            "song_build", "song_import", "song_show", "line_write", "sound_set"}
-    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the eleven tools")
+            "song_build", "song_import", "song_show", "line_write", "sound_set", "render", "listen", "listen_stop",
+            "line_generate"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the fifteen tools")
 
     r = send("nonsense")
     check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
@@ -214,6 +249,111 @@ try:
                            ("song_build", {"song": str(song), "out": str(x0b), "overwrite": "yes"})):
             check(call(name, args).get("error", {}).get("code") == -32602, f"bad arguments to {name} are -32602")
 
+    # render, on made-up songs
+    said = lambda r: r["result"]["content"][0]["text"]
+    wav_of = lambda r: ROOT / said(r).split()[1].rstrip(":")
+    level = lambda r, what: float(said(r).split(what + " ")[1].split()[0])
+    madeup = "tests/songs/madeup.x0s"
+    r = call("render", {"song": madeup, "patterns": [1], "bars": 2})
+    secs = float(said(r).split(": ")[1].split()[0])
+    check(not r["result"]["isError"] and level(r, "peak") > -30 and "SILENT" not in said(r), "render: a song is heard")
+    check(abs(secs - (2 * 240 / 128.5 + 2)) < 0.4, f"...for its 2 bars and the tail ({secs} s)")
+    script = (wav_of(r).parent / "song.x0x").read_text()
+    check(script.startswith("load 0\n"), "...with load 0 first")
+    r = call("render", {"song": madeup, "rows": "all", "click": True})
+    check(not r["result"]["isError"] and "4 bars" in said(r) and level(r, "peak") > -30,
+          "render rows: the song's own, repeats counted")
+    r = call("render", {"song": madeup, "rows": 2, "tempo": 120})
+    check(not r["result"]["isError"] and "2 bars at 120 BPM" in said(r), "one row, at another tempo")
+    r = call("render", {"song": madeup, "patterns": [2, 1], "bars": 10, "parts": ["303b"]})
+    check(not r["result"]["isError"] and "20 bars" in said(r) and "only 303B" in said(r),
+          "patterns in turn, past a row's 8 repeats, one part heard")
+    r = call("render", {"song": madeup, "patterns": [2], "bars": 1, "parts": ["303b", "303B"]})
+    check(said(r).splitlines()[1].endswith("only 303B"), "a part named twice is said once")
+
+    with tempfile.TemporaryDirectory() as td:
+        song = Path(td) / "one.x0s"
+        # one short note a bar, dry: after the last bar nothing starts again
+        song.write_text("tempo 120\nsound 303A DLY 0\nsound 303A REV 0\npattern 1\n  line 303A  C2" + " ." * 15
+                        + "\n  line SUB  C1 . . .\nsong\n  row 1 1 1 1 1 1\n")
+        r = call("render", {"song": str(song), "patterns": [1], "bars": 1})
+        wav = wav_of(r)
+        check(loudest(wav, 0, 0.5) > 1000 and loudest(wav, 1.5, 3.5) < 100,
+              "a render stops before the loop's next first step")
+        check("warning: SUB has notes in pattern 1 but no voice yet" in said(r), "it warns of a part with no voice")
+        r = call("render", {"song": str(song), "patterns": [1], "bars": 1, "parts": ["SUB"]})
+        check("SILENT" in said(r) and "warning: SUB" in said(r), "only SUB: silent, and says why")
+        r = call("render", {"song": str(song), "rows": "all", "parts": ["303B"]})
+        check("SILENT" in said(r) and "warning" not in said(r), "rows with the line's part left out: silent")
+        x0b = Path(td) / "one.x0b"
+        call("song_build", {"song": str(song), "out": str(x0b)})
+        r = call("render", {"x0b": str(x0b), "rows": "1"})
+        check(not r["result"]["isError"] and level(r, "peak") > -30, "a backup renders too")
+        for args, why in (({"patterns": [1], "rows": "all"}, "one of them"), ({}, "one of them"),
+                          ({"patterns": [33]}, "1..32"), ({"patterns": [1], "parts": ["909"]}, "no part"),
+                          ({"patterns": [1, 2], "bars": 65}, "at most 128"), ({"rows": "2"}, "within 1..1")):
+            r = call("render", dict(args, song=str(song)))
+            check(r["result"]["isError"] and why in said(r), f"render refuses {json.dumps(args)}")
+        r = call("render", {"x0b": str(x0b), "base": str(x0b), "rows": "all"})
+        check(r["result"]["isError"] and "base goes with a song" in said(r), "no base under a backup")
+        for args in ({"patterns": [1]}, {"song": str(song), "x0b": str(x0b), "rows": "all"},
+                     {"song": str(song), "patterns": "1"}, {"song": str(song), "patterns": [1], "tempo": "fast"}):
+            check(call("render", args).get("error", {}).get("code") == -32602, f"bad render arguments: -32602")
+
+        # TB-3PO lines
+        ask = {"root": "C2", "scale": "dor", "length": 12, "seed": 7}
+        line = lambda r: said(r).splitlines()[0].split(": ", 1)[1]
+        r = call("line_generate", ask)
+        one = line(r)
+        check(not r["result"]["isError"] and said(r).startswith("seed 7: "), "line_generate says its seed")
+        check(line(call("line_generate", ask)) == one, "the same seed gives the same chart")
+        check(line(call("line_generate", dict(ask, seed=8))) != one, "another seed, another chart")
+        steps = x0x_song.chart_parse(one)
+        notes = [s[1] for s in steps if s[0] == "note"]
+        check(len(steps) == 12, "length is the chart's steps")
+        check(notes and all((n - 36) % 12 in (0, 2, 3, 5, 7, 9, 10) and 36 <= n < 60 for n in notes),
+              "its notes are C dorian, two octaves up from C2")
+        r = call("line_generate", {})
+        seed = int(said(r).split()[1].rstrip(":"))
+        check(line(call("line_generate", {"seed": seed})) == line(r), "a picked seed makes its line again")
+        r = call("line_write", {"song": str(song), "pattern": 2, "part": "303A", "chart": one})
+        check(not r["result"]["isError"], "its chart goes into line_write")
+        for args, why in (({"scale": "blues"}, "no scale"), ({"root": "H1"}, "root"), ({"length": 65}, "1..64"),
+                          ({"root": "C2\nload 0"}, "not a name"), ({"density": 101}, "0..100")):
+            r = call("line_generate", args)
+            check(r["result"]["isError"] and why in said(r), f"line_generate refuses {json.dumps(args)}")
+
+        # listen, with the stand-in
+        r = call("listen_stop", {})
+        check(said(r) == "nothing was playing", "listen_stop with nothing playing")
+        r = call("listen", {"wav": str(wav)})
+        check(not r["result"]["isError"] and said(r).startswith("playing render.wav"), "listen starts and returns")
+        pid, got = players()[-1]
+        check(got == str(wav) and alive(pid), "the player has the file and is still playing")
+        r = call("listen", {"wav": str(wav)})
+        pid2 = players()[-1][0]
+        check("the one before stopped" in said(r) and pid2 != pid and not alive(pid), "a second listen stops the first")
+        check(said(call("listen_stop", {})) == "stopped" and not alive(pid2), "listen_stop stops it")
+        check(call("listen", {"wav": str(Path(td) / "none.wav")}).get("error", {}).get("code") == -32602,
+              "listen needs a file that is there")
+        check(call("listen", {"wav": str(song)}).get("error", {}).get("code") == -32602, "and a .wav")
+        junk = Path(td) / "junk.wav"
+        junk.write_bytes(b"not a wav")
+        r = call("listen", {"wav": str(junk)})
+        check(r["result"]["isError"] and "not a WAV" in said(r), "a broken WAV is refused")
+        raw = bytearray(wav.read_bytes())
+        raw[24:28] = bytes(4)                            # a header that says 0 Hz
+        junk.write_bytes(bytes(raw))
+        r = call("listen", {"wav": str(junk)})
+        check(r["result"]["isError"] and "not a WAV" in said(r), "so is one at 0 Hz, without a crash")
+        call("listen", {"wav": str(wav)})
+        last = players()[-1][0]
+        p.stdin.close()                                  # the session ends
+        p.wait(timeout=10)
+        check(not alive(last), "the server stops the player when it exits")
+        p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
     # .mcp.json starts the server from any directory of the repo
     cfg = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["x0x"]
     for sub in ("firmware", "host"):
@@ -223,6 +363,7 @@ try:
 finally:
     p.stdin.close()
     p.wait(timeout=10)
+    shutil.rmtree(stand, ignore_errors=True)
     err = p.stderr.read()
     if err.strip():
         print("server stderr:\n" + err)

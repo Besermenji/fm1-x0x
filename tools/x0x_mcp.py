@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""X0X MCP server: builds, tests, simulator runs and song files as tools for Claude Code.
+"""X0X MCP server: builds, tests, simulator runs, song files and listening as tools for Claude Code.
 
 JSON-RPC 2.0 over stdio, one JSON object per line. Standard library only. stdout carries protocol and nothing
-else; logs go to stderr. No tool here reaches an FM-1: they build, test, run the host simulator and read and write
-files (a song's backup is put on the FM-1 by hand, with tools/x0x_backup.py).
+else; logs go to stderr. No tool here reaches an FM-1: they build, test, run the host simulator, read and write
+files and play a WAV on this machine (a song's backup is put on the FM-1 by hand, with tools/x0x_backup.py).
 
   python3 tools/x0x_mcp.py            (registered by .mcp.json)
 """
 import array
+import atexit
 import base64
 import fnmatch
 import json
@@ -427,6 +428,106 @@ def t_sound_set(args):
     return song_call(lambda: x0x_song.sound_set(song, part, name, value))
 
 
+# ------------------------------------------------------------------- hearing ---
+playing = None              # the player's process, while listen's WAV may still be playing
+
+
+def check_list(args, name, kind):
+    v = args.get(name)
+    if v is None:
+        return None
+    if not isinstance(v, list) or any(not isinstance(x, kind) or isinstance(x, bool) for x in v):
+        raise ArgError(f"{name} must be an array of {'integers' if kind is int else 'strings'}")
+    return v
+
+
+def t_render(args):
+    reject_unknown(args, ["song", "x0b", "base", "patterns", "rows", "bars", "tempo", "parts", "click"])
+    if (args.get("song") is None) == (args.get("x0b") is None):
+        raise ArgError("give exactly one of song, x0b")
+    src = file_arg(args, "song" if args.get("song") is not None else "x0b")
+    base = file_arg(args, "base", False)
+    patterns, parts = check_list(args, "patterns", int), check_list(args, "parts", str)
+    rows, bars = args.get("rows"), check_type(args, "bars", int)
+    if rows is not None and not isinstance(rows, int):
+        rows = check_str(args, "rows")
+    tempo = args.get("tempo")
+    if tempo is not None and (not isinstance(tempo, (int, float)) or isinstance(tempo, bool)):
+        raise ArgError("tempo must be a number")
+    click = check_type(args, "click", bool)
+
+    def go():
+        wav, notes = x0x_song.render(src, new_outdir("render"), base, patterns, rows, bars, tempo, parts, bool(click))
+        fr, _, rate, pk, rms = wav_stats(wav)
+        out = [f"wav {wav.relative_to(ROOT)}: {fr / rate:.2f} s, peak {pk:.1f} dBFS, RMS {rms:.1f} dBFS"] + notes
+        if pk < -60:
+            out.append("SILENT: nothing in this render can be heard")
+        return "\n".join(out)
+
+    return song_call(go)
+
+
+def stop_playing():
+    """Stop listen's player; True if it was still playing."""
+    global playing
+    p, playing = playing, None
+    if p is None or p.poll() is not None:
+        return False
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
+    return True
+
+
+def t_listen(args):
+    global playing
+    reject_unknown(args, ["wav"])
+    wav = file_arg(args, "wav")
+    if wav.suffix.lower() != ".wav":
+        raise ArgError("wav is a .wav file")
+    try:
+        with wave.open(str(wav), "rb") as w:
+            secs = w.getnframes() / w.getframerate()
+    except (wave.Error, EOFError, OSError, ZeroDivisionError) as e:
+        raise ToolError(f"{wav.name}: not a WAV this can read: {e}") from None
+    player = os.environ.get("X0X_PLAYER") or "afplay"
+    stopped = stop_playing()
+    try:
+        # stdout is the protocol's: the player gets none of the server's streams
+        p = subprocess.Popen([player, str(wav)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        raise ToolError(f"cannot run {player} (macOS has afplay; elsewhere set X0X_PLAYER): {e}") from None
+    try:
+        rc = p.wait(0.2)                        # a player that cannot play says so at once
+    except subprocess.TimeoutExpired:
+        rc = 0
+    if rc:
+        raise ToolError(f"{player} exited {rc} on {wav.name}")
+    playing = p
+    return [text(f"playing {wav.name} ({secs:.1f} s)" + (", the one before stopped" if stopped else "")
+                 + "; listen_stop stops it")]
+
+
+def t_listen_stop(args):
+    reject_unknown(args, [])
+    return [text("stopped" if stop_playing() else "nothing was playing")]
+
+
+def t_line_generate(args):
+    names = ["root", "scale", "length", "octaves", "seed", "density", "accent", "slide"]
+    reject_unknown(args, names)
+    kw = {k: check_str(args, k) if k in ("root", "scale") else check_type(args, k, int) for k in names}
+
+    def go():
+        chart, seed = x0x_song.line_generate(**{k: v for k, v in kw.items() if v is not None})
+        return f"seed {seed}: {chart}\nline_write(song, pattern, part, chart) puts it in a song"
+
+    return song_call(go)
+
+
 def obj(props, required=()):
     return {"type": "object", "properties": props, "required": list(required), "additionalProperties": False}
 
@@ -475,6 +576,22 @@ TOOLS = {
                   "refusal changes nothing.",
                   obj({"song": S, "part": S, "name": S, "value": {"type": ["string", "integer"]}},
                       ["song", "part", "name", "value"])),
+    "render": (t_render,
+               "Render a song file (song, applied on base) or a backup (x0b) to a WAV. Give patterns (each played bars "
+               "bars, default 4) or rows of the song ('all', '3', '2-5'). parts keeps only those heard; click adds a "
+               "metronome. Returns the WAV's path, peak and RMS, and warns of parts with no voice yet. At most 128 bars.",
+               obj({"song": S, "x0b": S, "base": S, "patterns": {"type": "array", "items": I},
+                    "rows": {"type": ["string", "integer"]}, "bars": I, "tempo": {"type": "number"},
+                    "parts": {"type": "array", "items": S}, "click": B})),
+    "listen": (t_listen, "Play a WAV on this machine's speakers (afplay) and return at once; it stops the one playing.",
+               obj({"wav": S}, ["wav"])),
+    "listen_stop": (t_listen_stop, "Stop what listen is playing.", obj({})),
+    "line_generate": (t_line_generate,
+                      "Roll a TB-3PO line with the firmware's generator and return its step chart, for line_write. root "
+                      "like A1 (default), scale MIN PHRY HARM MPEN DOR MAJ, length 1-64 steps, octaves 1-3, density / "
+                      "accent / slide 0-100. The same seed and settings give the same line; without a seed one is picked.",
+                      obj({"root": S, "scale": S, "length": I, "octaves": I, "seed": I, "density": I, "accent": I,
+                           "slide": I})),
 }
 
 
@@ -527,6 +644,8 @@ def handle(msg):
 
 
 def main():
+    atexit.register(stop_playing)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))      # (so a stopped server stops its player)
     for line in sys.stdin:
         line = line.strip()
         if not line:
