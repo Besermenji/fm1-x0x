@@ -156,7 +156,7 @@ def tests(d):
         refused(lambda: xs.line_write(song, *args), want, f"line_write {want}")
         check(song.read_bytes() == was, f"  the file is as it was ({want})")
     for args, want in [(("303A", "Foo", 1), "no param 'Foo'"), (("303A", "Cutoff", 200), "is not 0..127"),
-                       (("SUB", "Cutoff", 1), "no voice yet"), (("303A", "Cutoff", "1\ntempo 90"), "one word"),
+                       (("SUB", "Shape", 1), "no param 'Shape'"), (("303A", "Cutoff", "1\ntempo 90"), "one word"),
                        (("303A", "Cut off", 1), "one word")]:
         refused(lambda: xs.sound_set(song, *args), want, f"sound_set {want}")
         check(song.read_bytes() == was, f"  the file is as it was ({want})")

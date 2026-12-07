@@ -275,14 +275,14 @@ try:
         song = Path(td) / "one.x0s"
         # one short note a bar, dry: after the last bar nothing starts again
         song.write_text("tempo 120\nsound 303A DLY 0\nsound 303A REV 0\npattern 1\n  line 303A  C2" + " ." * 15
-                        + "\n  line SUB  C1 . . .\nsong\n  row 1 1 1 1 1 1\n")
+                        + "\n  line SUB  C1" + " ." * 15 + "\nsong\n  row 1 1 1 1 1 1\n")
         r = call("render", {"song": str(song), "patterns": [1], "bars": 1})
         wav = wav_of(r)
         check(loudest(wav, 0, 0.5) > 1000 and loudest(wav, 1.5, 3.5) < 100,
               "a render stops before the loop's next first step")
-        check("warning: SUB has notes in pattern 1 but no voice yet" in said(r), "it warns of a part with no voice")
+        check("warning" not in said(r), "every part has a voice: no warning")
         r = call("render", {"song": str(song), "patterns": [1], "bars": 1, "parts": ["SUB"]})
-        check("SILENT" in said(r) and "warning: SUB" in said(r), "only SUB: silent, and says why")
+        check("SILENT" not in said(r) and "only SUB" in said(r), "only SUB: heard")
         r = call("render", {"song": str(song), "rows": "all", "parts": ["303B"]})
         check("SILENT" in said(r) and "warning" not in said(r), "rows with the line's part left out: silent")
         x0b = Path(td) / "one.x0b"

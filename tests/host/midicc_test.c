@@ -3,6 +3,7 @@
  * is the value it was, for every pot's range; the aliases are never sent. */
 #include <stdio.h>
 #include "../../firmware/src/dsp/stab.h"
+#include "../../firmware/src/dsp/sub.h"
 #include "../../firmware/src/app/engine.h"
 #include "../../firmware/src/app/plat.h"
 
@@ -42,7 +43,7 @@ int main(void)
             if (!d)
                 continue;
             own = engine_cc_of(t, v, i, &r2);
-            alias = (((role >= PART_303A && role <= PART_STAB) || role == PART_PAD) && (cc == 74 || cc == 71 || cc == 75)) ||
+            alias = (role < NPARTS && (cc == 74 || cc == 71 || cc == 75)) ||
                     (role == CC_ROLE_MIX && (cc == 74 || (cc >= 102 && cc < 102 + NPARTS)));
             if (alias) {
                 CHECK(own != cc, "role %d CC %d is an alias and is sent", role, cc);
@@ -64,7 +65,7 @@ int main(void)
                     break;
             }
         }
-    CHECK(mapped == 81, "%d CCs mapped (81: two 303s 32, STAB 16, SUB's mixer 4, PAD 19, the mix 10)", mapped);
+    CHECK(mapped == 93, "%d CCs mapped (93: two 303s 32, STAB 16, SUB 16, PAD 19, the mix 10)", mapped);
     /* the STAB's knobs on its channel: 16-27 in page order (and 74, 71, 75) */
     CHECK(engine_cc_param(PART_STAB, 16, &t, &v, &i) && t == T_SYN && v == PART_STAB && i == 0, "STAB CC 16: CUTOFF");
     CHECK(engine_cc_param(PART_STAB, 27, &t, &v, &i) && t == T_SYN && i == 11, "STAB CC 27: DRIVE");
@@ -84,16 +85,22 @@ int main(void)
     CHECK(engine_cc_param(PART_PAD, 74, &t, &v, &i) && t == T_SYN && v == PART_PAD && i == STAB_CUTOFF, "PAD CC 74: CUTOFF");
     CHECK(engine_cc_param(PART_PAD, 71, &t, &v, &i) && v == PART_PAD && i == STAB_RESO, "PAD CC 71: RESO");
     CHECK(engine_cc_param(PART_PAD, 75, &t, &v, &i) && v == PART_PAD && i == STAB_FDECAY, "PAD CC 75: the filter's decay");
-    {   /* a part with no voice yet: only its mixer CCs, never the master's or the FX's (they are MIX MIDI CH's) */
-        int pt, cc, n;
-        pt = PART_SUB;
-        for (n = 0, cc = 0; cc < 128; cc++)
-            n += engine_cc_param(pt, cc, &t, &v, &i);
-        CHECK(n == MX_NPARAMS && !engine_cc_param(pt, 16, &t, &v, &i), "part %d: %d CCs (its mix: %d)", pt, n, MX_NPARAMS);
-        CHECK(engine_cc_param(pt, 7, &t, &v, &i) && t == T_MIX && v == pt && i == MX_LEVEL, "part %d: CC 7", pt);
-        CHECK(engine_cc_param(PART_PAD, 7, &t, &v, &i) && t == T_MIX && v == PART_PAD && i == MX_LEVEL, "PAD: CC 7");
-        CHECK(engine_cc_param(CC_ROLE_MIX, 106, &t, &v, &i) && t == T_MIX && v == PART_PAD, "106: PAD's level");
+    /* the SUB's on its channel: its twelve in page order on 16-27, 74 CUTOFF, 71 RESO, 75 DECAY */
+    for (k = 0; k < SUB_NPARAMS; k++) {
+        CHECK(engine_cc_param(PART_SUB, 16 + k, &t, &v, &i) && t == T_SYN && v == PART_SUB && i == k, "SUB CC %d", 16 + k);
+        CHECK(engine_cc_of(T_SYN, PART_SUB, k, &r2) == 16 + k && r2 == PART_SUB, "SUB knob %d sends CC %d", k, 16 + k);
+        nsent = 0;
+        engine_cc_send(T_SYN, PART_SUB, k, 0);
+        CHECK(nsent == 1 && (sent[0] >> 16 & 0x7Fu) == (uint32_t)(16 + k) && (sent[0] >> 8 & 0xFFu) == (0xB0u | DEF_CH[PART_SUB]),
+              "SUB knob %d out on channel 5", k);
     }
+    CHECK(!engine_cc_param(PART_SUB, 28, &t, &v, &i) && engine_cc_of(T_SYN, PART_SUB, SYN_TAG, &r2) < 0, "SUB: no CC past 27, none for the tag");
+    CHECK(engine_cc_param(PART_SUB, 74, &t, &v, &i) && t == T_SYN && v == PART_SUB && i == SUB_CUTOFF, "SUB CC 74: CUTOFF");
+    CHECK(engine_cc_param(PART_SUB, 71, &t, &v, &i) && v == PART_SUB && i == SUB_RESO, "SUB CC 71: RESO");
+    CHECK(engine_cc_param(PART_SUB, 75, &t, &v, &i) && v == PART_SUB && i == SUB_DECAY, "SUB CC 75: DECAY");
+    CHECK(engine_cc_param(PART_SUB, 7, &t, &v, &i) && t == T_MIX && v == PART_SUB && i == MX_LEVEL, "SUB: CC 7");
+    CHECK(engine_cc_param(PART_PAD, 7, &t, &v, &i) && t == T_MIX && v == PART_PAD && i == MX_LEVEL, "PAD: CC 7");
+    CHECK(engine_cc_param(CC_ROLE_MIX, 106, &t, &v, &i) && t == T_MIX && v == PART_PAD, "106: PAD's level");
     /* a part's level also goes out on MIX MIDI CH's 102-106 */
     nsent = 0;
     engine_cc_send(T_MIX, PART_303B, MX_LEVEL, 100);

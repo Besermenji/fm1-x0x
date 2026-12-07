@@ -409,7 +409,6 @@ class Project:
     tempo: float
     rows: list                                      # Row
     pcs: dict                                       # PC -> pattern, the ones set
-    voices: tuple = ()                              # the parts that have a voice
 
 
 def dump(x0b=None, sg=None):
@@ -418,7 +417,7 @@ def dump(x0b=None, sg=None):
     ask = []
     for n in range(1, NPAT + 1):
         ask += [f"pattern {n}"] + [f"dumpline {p}" for p in PARTS]
-    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong", "voices"]
+    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong"]
     with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
         out = run(sg or Song(name=str(x0b or "the factory project")), ask, tmp, _restore(tmp, image))
     got = {k: [] for k in ("rate", "transpose", "steps", "sound", "tempo", "songlen", "songrow", "pcmap")}
@@ -441,10 +440,7 @@ def dump(x0b=None, sg=None):
     # rows and PCs: the song file's own statements by other names
     song = parse("\n".join(["song"] + ["row " + ln.split(None, 2)[2] for ln in got["songrow"]]
                            + ["pc" + ln[len("pcmap"):] for ln in got["pcmap"]]), "dumpsong")
-    voices = re.search(r"^voices:(.*)$", out, re.M)
-    if not voices:
-        raise SongError("the simulator names no voices (rebuild it: sh host/build_host.sh)")
-    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs, tuple(voices[1].split()))
+    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs)
 
 
 def diff(proj, base):
@@ -588,7 +584,7 @@ def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=N
             sg = parse(src.read_text("utf-8"), src.name)
         except (OSError, UnicodeDecodeError) as e:
             raise SongError(f"{src}: {e}") from None
-    proj = dump(base, sg)                           # the lines, the rows and the voices, as they will play
+    proj = dump(base, sg)                           # the lines and the rows, as they will play
     unheard = tuple(p for p in PARTS if p not in heard)
 
     def mutes(r):
@@ -635,13 +631,6 @@ def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=N
     bpm = proj.tempo if tempo is None else tempo
     what = f"patterns {' '.join(map(str, patterns))}" if patterns is not None else f"rows from {start}"
     notes = [f"{what}: {total} bars at {bpm:g} BPM" + (f", only {' '.join(heard)}" if unheard else "")]
-    for i, p in enumerate(PARTS):
-        if p in proj.voices or p not in heard:
-            continue
-        got = sorted({r.pats[i] for r in played
-                      if p not in r.mute and any(t != "." for t in proj.lines[r.pats[i]][p][0].split() if t != "|")})
-        if got:
-            notes.append(f"warning: {p} has notes in pattern {' '.join(map(str, got))} but no voice yet: silent here")
     notes += [n for n in (unsaved_note(base),) if n]
     return wav, notes
 

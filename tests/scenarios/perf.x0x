@@ -1,5 +1,5 @@
 # PERF: the performance screen, and PERF TEST (three patterns of its own on the factory sound, the third with
-# both 303s, the STAB and the PAD), which
+# every part), which
 # must put back everything it changed: the patterns, the sound, the tempo, the mutes, the song mode.
 wait 300
 tapkey w0
@@ -48,6 +48,8 @@ expect gate0.8 1
 expect sound0.0.0 48
 expect sound4.4.12 40
 expect sound4.4.13 0
+expect sound4.3.0 0
+expect sound4.3.10 0
 # run it again and stop it halfway with HOME: everything back as well
 expect view 7
 tap SEL

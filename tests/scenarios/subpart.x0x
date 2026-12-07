@@ -1,0 +1,78 @@
+# The SUB (part 4): its pages TONE, ENV, MONO; a held line and MIDI notes play it; its knobs and their motion are
+# saved with it.
+wait 300
+turn ALGO 3
+expect part 3
+# the factory's: the SUB's tag (T_SYN param 15), the sine, no drive, dry
+expect sound4.3.15 3
+expect sound4.3.0 0
+expect sound4.3.1 38
+expect sound4.3.2 72
+expect sound4.3.3 0
+expect sound4.3.6 110
+expect sound4.3.8 55
+expect sound4.3.10 0
+expect sound4.3.11 110
+expect sound2.3.1 0
+expect sound2.3.2 0
+# TONE: KNOB 1 REESE
+turn K1 5
+expect sound4.3.0 >0
+# EDIT: ENV, then MONO: KNOB 1 GLIDE, 2 ENVMOD, 3 DRIVE, 4 VOLUME
+tap EDIT
+turn K4 5
+expect sound4.3.7 >30
+tap EDIT
+turn K3 5
+expect sound4.3.10 >0
+wait 1500
+shot sp_mono.png
+listen
+wait 300
+where
+wait 600
+said SUB MONO
+# a held line: it plays and stops
+hold 3 24 27 29 31
+wait 300
+peakreset
+tap PLAY
+wait 600
+# a stray note-off for note 0 (C-1) with nothing held from MIDI leaves the line's note alone
+midi 84 00 00
+wait 400
+peakreset
+wait 300
+expect peak_db_min -30
+tap PLAY
+wait 3000
+peakreset
+wait 300
+expect peak_db_max -80
+# MIDI on channel 5: a note over a held one takes over; the old one's off is not heard, the new one's is
+param 4 3 7 20
+peakreset
+midi 94 24 7F
+wait 300
+midi 94 2B 7F
+wait 300
+midi 84 24 00
+wait 600
+peakreset
+wait 300
+expect peak_db_min -30
+midi 84 2B 00
+wait 1500
+peakreset
+wait 300
+expect peak_db_max -80
+# saved and read back, and a lane on REESE with it
+param 4 3 0 64
+lane 4 3 0 0 100
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.3.0 64
+expect sound4.3.15 3
+expect lanes 1

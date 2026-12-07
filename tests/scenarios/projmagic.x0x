@@ -82,3 +82,24 @@ wait 300
 expect sound4.4.15 2
 expect sound2.4.1 70
 expect sound2.4.2 20
+# a SUB saved with another engine's tag (T_SYN voice 3) loads the SUB's defaults
+param 4 3 0 99
+param 4 3 10 99
+param 4 3 15 1
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.3.0 0
+expect sound4.3.10 0
+expect sound4.3.15 3
+# a SUB from before it had a voice (tag 0): its engine, dry; sends someone had set are kept
+param 2 3 1 25
+param 4 3 15 0
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.3.15 3
+expect sound2.3.1 25
+expect sound2.3.2 0

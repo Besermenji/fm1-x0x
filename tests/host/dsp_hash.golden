@@ -22,3 +22,7 @@ pad_held_drift 9b9ca90e80a57990
 pad_noise_drone d58f6e320c8eb50d
 pad_riser 0866b520fe98f609
 pad_swept 61463c5740a3ef2d
+sub_sine c392a45231991c18
+sub_reese_sweep ff3cf04f339983d7
+sub_mid_blk1 b7860998a5d5cb8e
+sub_swept_blk256 2955b3724fbe5c50

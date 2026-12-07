@@ -42,7 +42,7 @@ A chart is refused, and nothing changes, for: a token that is none of the above 
 here), a note below C0 or above C8, no steps or more than 64, and a tie that names no note when the chart has no
 note step to carry.
 
-The parts are `303A`, `303B`, `STAB`, `SUB` and `PAD`. SUB takes charts but has no voice yet (#5).
+The parts are `303A`, `303B`, `STAB`, `SUB` and `PAD`.
 
 ## The song file
 
@@ -82,10 +82,11 @@ One statement a line; indentation is free.
 
 **Sound params** are named as the panel names them, in any case: a 303's `Cutoff Reso EnvMod Decay Accent Wave
 Tune Volume Drive DrvTyp Slide AccDec`; the STAB's `Cutoff Reso EnvMod FDecay Shape Attack Decay Volume Sustn Rel
-Detune Drive`; the PAD's, the STAB's twelve and `Drift Noise Rise`; and every part's mixer, `LEVEL REV DLY PAN`. A
+Detune Drive`; the PAD's, the STAB's twelve and `Drift Noise Rise`; the SUB's `Reese Detune Cutoff Reso Attack
+Decay Sustn Rel Glide EnvMod Drive Volume`; and every part's mixer, `LEVEL REV DLY PAN`. A
 value is a number from 0 up to the param's maximum (127 for a knob), or a switch's label (`Wave Sqr`, `Shape m7`,
 `DrvTyp RAT`). `Rise` takes its labels only, `Off 1 2 4 8 16`, in bars (`Rise 4` is
-4 bars). A part with no voice (SUB) takes only the mixer's.
+4 bars).
 
 Errors name the line: `song.x0s:7: bad step 'H2'`.
 
@@ -158,7 +159,6 @@ python3 tools/x0x_song.py generate [--root A1] [--scale MIN] [--length 16] [--oc
   `bars`, that many from the first of them, playing on as the song does.
 
 `parts` mutes every part not named; `click` adds a metronome. A render is at most 128 bars, plus 2 s for the tails.
-A part with no voice yet is silent, and the render says which of its patterns hold notes.
 
 **generate** rolls a line with the FM-1's own TB-3PO generator and prints its step chart, ready for a song's `line`.
 The scales are `MIN PHRY HARM MPEN DOR MAJ`; the defaults are the panel's. The seed is printed: the same seed and
@@ -186,7 +186,6 @@ panel's own code, so they set what the panel would. They work in any script.
 | `line PART SEED DENSITY ACCENT SLIDE [root NOTE] [scale NAME] [len N] [oct N]` | the part's line from TB-3PO; without the four, C minor, 64 steps, one octave. The octave it starts in stays as the pattern had it unless NOTE gives one (`A1`) |
 | `playsong [ROW]` | PLAY on the SONG screen from row ROW |
 | `waitbars N [stop]` | runs to N bars after PLAY (or the last `waitbars`), just short of the next one; `stop` stops there |
-| `voices` | the parts that have a voice |
 
 A refusal prints `line N: why` and stops the script with exit 2.
 

@@ -579,7 +579,7 @@ TOOLS = {
     "render": (t_render,
                "Render a song file (song, applied on base) or a backup (x0b) to a WAV. Give patterns (each played bars "
                "bars, default 4) or rows of the song ('all', '3', '2-5'). parts keeps only those heard; click adds a "
-               "metronome. Returns the WAV's path, peak and RMS, and warns of parts with no voice yet. At most 128 bars.",
+               "metronome. Returns the WAV's path, peak and RMS. At most 128 bars.",
                obj({"song": S, "x0b": S, "base": S, "patterns": {"type": "array", "items": I},
                     "rows": {"type": ["string", "integer"]}, "bars": I, "tempo": {"type": "number"},
                     "parts": {"type": "array", "items": S}, "click": B})),
