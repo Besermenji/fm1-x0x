@@ -186,6 +186,19 @@ refused("sound 303A Cutoff 200\n", 1, "is not 0..127", sim=True)
 refused("sound 303A Wave Tri\n", 1, "or a label", sim=True)
 refused("sound STAB Shape Dorian\n", 1, "or a label", sim=True)
 
+# the PAD's sound: its knobs by name, Rise by its label (in bars), and dumpsound's lines build it again
+pad = xs.parse("sound PAD Rise 8\nsound PAD Drift 40\nsound PAD Noise 90\nsound PAD Shape Sus4\n", "pad.x0s")
+out = xs.run(pad, ["dumpsound PAD"])
+got = dict(re.findall(r"^sound PAD (\S+) (\S+)$", out, re.M))
+check(len(got) == 19 and got.get("Rise") == "8" and got.get("Drift") == "40" and got.get("Noise") == "90"
+      and got.get("Shape") == "Sus4", f"PAD Rise 8, Drift 40 read back: 15 knobs and the mixer's 4 ({len(got)})")
+back = xs.parse("".join(f"sound PAD {k} {v}\n" for k, v in got.items()), "back.x0s")
+check(dict(re.findall(r"^sound PAD (\S+) (\S+)$", xs.run(back, ["dumpsound PAD"]), re.M)) == got,
+      "dumpsound PAD round trips")
+refused("sound PAD Rise 9\n", 1, "or a label", sim=True)
+refused("sound PAD Rise 3\n", 1, "or a label", sim=True)      # (not the fourth label, 4 bars)
+refused("sound STAB Rise 8\n", 1, "no param 'Rise'", sim=True)
+
 # the simulator refuses the same on its own (its message names its line)
 for cmd, why in [("pattern 33", "pattern N"), ('steps 303A "C2 H2"', "bad step"), ('steps SUB "C9"', "range"),
                  ("sound 303A Foo 1", "no param"), ("songrow 3 1 1 1 1 1 1", "can only follow"),

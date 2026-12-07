@@ -51,3 +51,34 @@ reboot
 wait 300
 expect gate0.5 1
 expect gate0.7 1
+# a PAD saved with another engine's tag (T_SYN voice 4, param 15) loads the PAD's defaults and drops its motion;
+# the STAB's voice and the PAD's mixer stay
+param 4 4 0 99
+param 4 4 13 99
+param 4 2 0 99
+param 2 4 1 11
+lane 4 4 13 0 100
+lane 4 2 4 0 2
+param 4 4 15 1
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.4.0 52
+expect sound4.4.12 40
+expect sound4.4.13 0
+expect sound4.4.15 2
+expect sound4.2.0 99
+expect sound2.4.1 11
+expect lanes 1
+# a PAD from before it had a voice (tag 0), its sends never set: the factory's
+param 2 4 1 0
+param 2 4 2 0
+param 4 4 15 0
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.4.15 2
+expect sound2.4.1 70
+expect sound2.4.2 20

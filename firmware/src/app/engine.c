@@ -25,7 +25,9 @@ volatile uint32_t eng_scope_w;
 
 static bass303_t b303[NBASS] POOL;
 static stab_t stab POOL;                                 /* part 3's voice */
-static float syn_buf[256] POOL;                          /* its stretch (the 303s use out_l, out_r) */
+static stab_t pad POOL;                                  /* part 5's */
+static float syn_buf[256] POOL;                          /* the STAB's stretch (the 303s use out_l, out_r) */
+static float pad_buf[256] POOL;                          /* the PAD's */
 static fxbus_t fx POOL;
 static master_t mst;
 #define DLY_LEN 88200
@@ -156,7 +158,7 @@ int engine_nvoices(int t)
     case T_303: return NBASS;
     case T_FX: return (fxbus_nparams() + NPARAMS_MAX - 1) / NPARAMS_MAX;
     case T_MIX: return NPARTS;
-    case T_SYN: return NPARTS;                           /* (voice 2: the STAB; 3, 4 have no engine yet) */
+    case T_SYN: return NPARTS;                           /* (voice 2: the STAB, 4: the PAD; 3 has no engine yet) */
     default: return 1;
     }
 }
@@ -171,7 +173,7 @@ int engine_nparams(int t, int v)
     }
     case T_MIX: return MX_NPARAMS;                       /* every part: Level, Rev send, Dly send */
     case T_MST: return master_nparams();
-    case T_SYN: return v == PART_STAB ? stab_nparams() : 0;
+    case T_SYN: return v == PART_STAB ? stab_nparams() : v == PART_PAD ? pad_nparams() : 0;
     default: return 0;
     }
 }
@@ -183,27 +185,30 @@ const x0x_param_t *engine_param(int t, int v, int i)
     case T_FX: return fxbus_param(fx_param_at(v, i));
     case T_MIX: return (i >= 0 && i < MX_NPARAMS) ? &MIX_P[i] : 0;
     case T_MST: return master_param(i);
-    case T_SYN: return v == PART_STAB ? stab_param(i) : 0;
+    case T_SYN: return v == PART_STAB ? stab_param(i) : v == PART_PAD ? pad_param(i) : 0;
     default: return 0;
     }
 }
 
-int engine_has_voice(int part) { return (part >= 0 && part < NBASS) || part == PART_STAB; }
+int engine_has_voice(int part) { return (part >= 0 && part < NBASS) || part == PART_STAB || part == PART_PAD; }
+
+/* a part's chord voice (stab.h), 0 if it has none */
+static stab_t *syn_of(int p) { return p == PART_STAB ? &stab : p == PART_PAD ? &pad : 0; }
 
 /* a part's voice: a note on or off (parts without one: nothing) */
 static void voice_on(int p, int note, int acc, int slide)
 {
     if (p < NBASS)
         bass303_note_on(&b303[p], note, acc, slide);
-    else if (p == PART_STAB)
-        stab_note_on(&stab, note, acc, slide);
+    else if (syn_of(p))
+        stab_note_on(syn_of(p), note, acc, slide);
 }
 static void voice_off(int p)
 {
     if (p < NBASS)
         bass303_note_off(&b303[p]);
-    else if (p == PART_STAB)
-        stab_note_off(&stab);
+    else if (syn_of(p))
+        stab_note_off(syn_of(p));
 }
 
 
@@ -237,7 +242,7 @@ static void apply_param(int t, int v, int i, int val)    /* ISR */
             x0x_pan_gains(val, &mix_pl[v], &mix_pr[v]);
         break;
     case T_MST: master_set(&mst, i, val); break;
-    case T_SYN: if (v == PART_STAB) stab_set(&stab, i, val); break;
+    case T_SYN: if (syn_of(v)) stab_set(syn_of(v), i, val); break;
     default: break;
     }
 }
@@ -280,6 +285,12 @@ void engine_volume(int32_t *out_lr, uint32_t n)
     vol_after = v;
 }
 
+/* the T_SYN voices there are: each part's engine tag and factory sends (stabs ring in the room and the echo,
+ * the pad lies deep in the room) */
+static const struct { uint8_t part, tag, rev, dly; } SYN[] = {{PART_STAB, SYN_TAG_STAB, 30, 40},
+                                                               {PART_PAD, SYN_TAG_PAD, 70, 20}};
+#define NSYN ((int)(sizeof SYN / sizeof SYN[0]))
+
 void engine_sound_defaults(sound_t *s)
 {
     int t, v, i;
@@ -315,22 +326,33 @@ void engine_sound_defaults(sound_t *s)
     s->v[T_MST][0][MST_RELEASE] = 58;                /* 100 ms: it breathes with the beat */
     s->v[T_MST][0][MST_COMP1] = 95;                  /* the one-knob COMP's nearest to the squash above */
     s->v[T_FX][1][0] = (uint8_t)(16 + s->v[T_FX][0][FX_DL_WEAR] * 111 / 127);   /* TAPE (ui.c R_TAPE): on, its wear */
-    s->v[T_SYN][PART_STAB][SYN_TAG] = SYN_TAG_STAB;
-    s->v[T_MIX][PART_STAB][MX_REV] = 30;             /* stabs ring in the room and the echo */
-    s->v[T_MIX][PART_STAB][MX_DLY] = 40;
+    for (i = 0; i < NSYN; i++) {
+        s->v[T_SYN][SYN[i].part][SYN_TAG] = SYN[i].tag;
+        s->v[T_MIX][SYN[i].part][MX_REV] = SYN[i].rev;
+        s->v[T_MIX][SYN[i].part][MX_DLY] = SYN[i].dly;
+    }
 }
 
 uint32_t engine_sound_check(sound_t *s)
 {
-    int i;
-    if (s->v[T_SYN][PART_STAB][SYN_TAG] == SYN_TAG_STAB)
-        return 0;                                    /* saved with this engine */
-    for (i = 0; i < NPARAMS_MAX; i++) {              /* another engine's, or none: its defaults */
-        const x0x_param_t *p = engine_param(T_SYN, PART_STAB, i);
-        s->v[T_SYN][PART_STAB][i] = p ? p->def : 0;
+    uint32_t reset = 0;
+    int i, k;
+    for (k = 0; k < NSYN; k++) {
+        const int v = SYN[k].part;
+        if (s->v[T_SYN][v][SYN_TAG] == SYN[k].tag)
+            continue;                                /* saved with this engine */
+        if (!s->v[T_SYN][v][SYN_TAG] && !s->v[T_MIX][v][MX_REV] && !s->v[T_MIX][v][MX_DLY]) {
+            s->v[T_MIX][v][MX_REV] = SYN[k].rev;     /* saved before the part had a voice, its sends never */
+            s->v[T_MIX][v][MX_DLY] = SYN[k].dly;     /* set: the factory's */
+        }
+        for (i = 0; i < NPARAMS_MAX; i++) {          /* another engine's, or none: its defaults */
+            const x0x_param_t *p = engine_param(T_SYN, v, i);
+            s->v[T_SYN][v][i] = p ? p->def : 0;
+        }
+        s->v[T_SYN][v][SYN_TAG] = SYN[k].tag;
+        reset |= 1u << v;
     }
-    s->v[T_SYN][PART_STAB][SYN_TAG] = SYN_TAG_STAB;
-    return 1u << PART_STAB;
+    return reset;
 }
 
 void engine_apply_sound(const sound_t *s)
@@ -445,7 +467,7 @@ static const seq_sink_t SINK = {s_bon, s_boff, s_midi, s_step, 0};
  * knob). Out: the main loop sends what is changed by hand, the ISR what the lanes play (ALL), notes first. */
 static const uint8_t BASS_CC[BASS303_NPARAMS] = {16, 17, 18, 19, 20, 21, 24, 25, 22, 26, 23, 27};
 static const uint8_t MIX_CC[MX_NPARAMS] = {7, 91, 93, 10};   /* a part's level, sends, pan */
-#define STAB_CC0 16                                     /* the STAB's knobs, in page order: 16-27 */
+#define STAB_CC0 16                                     /* the STAB's knobs, in page order: 16-27; the PAD's: 16-30 */
 #define MIX_LEVEL_CC 102                                /* MIX MIDI CH: the parts' levels, 102-106 */
 static const struct { uint8_t cc, t, v, i; } MIXCH_MAP[] = {   /* MIX MIDI CH; the aliases last */
     {16, T_FX, 0, FX_DRIVE},       {17, T_MST, 0, MST_COMP1},    {19, T_MST, 0, MST_DJF},
@@ -501,11 +523,12 @@ int engine_cc_param(int role, int cc, int *t, int *v, int *i)
             }
         return 0;
     case PART_STAB:
+    case PART_PAD:
         *t = T_SYN;
-        *v = PART_STAB;
+        *v = role;
         p = cc == 74 ? STAB_CUTOFF : cc == 71 ? STAB_RESO : cc == 75 ? STAB_FDECAY : -1;  /* the aliases, as on the
                                                          * 303s: 75 is the filter envelope's decay, a 303's DECAY */
-        if (p < 0 && cc >= STAB_CC0 && cc < STAB_CC0 + STAB_NPARAMS)
+        if (p < 0 && cc >= STAB_CC0 && cc < STAB_CC0 + engine_nparams(T_SYN, role))
             p = cc - STAB_CC0;
         *i = p;
         return p >= 0;
@@ -526,7 +549,7 @@ int engine_cc_of(int t, int v, int i, int *role)
         return v >= 0 && v < NBASS && i >= 0 && i < BASS303_NPARAMS ? BASS_CC[i] : -1;
     case T_SYN:
         *role = v;
-        return v == PART_STAB && i >= 0 && i < STAB_NPARAMS ? STAB_CC0 + i : -1;
+        return i >= 0 && i < engine_nparams(T_SYN, v) ? STAB_CC0 + i : -1;
     default:
         *role = CC_ROLE_MIX;
         for (k = 0; k < MIXCH_SENT; k++)
@@ -811,10 +834,10 @@ static float dry_l[256], dry_r[256], rev[256], dly[256];
 /* the block as it plays out; before the FX write it, each stretch's 303 A (out_l) and 303 B (out_r) */
 static float out_l[256], out_r[256];
 
-/* the second core's job (or the first's, after 303 A, with one core): 303 B's stretch into out_r and the
- * STAB's into syn_buf. arg: bits 0..8 the samples, bits 9..16 the stretch's first, bit 17 on the second core,
- * which times itself with the 24 MHz timer (c2: the cycle counter is the first core's). PERF's 303B+STAB
- * stage is the first core's wait for it, or with one core both voices */
+/* the second core's job (or the first's, after 303 A, with one core): 303 B's stretch into out_r, the
+ * STAB's into syn_buf and the PAD's into pad_buf. arg: bits 0..8 the samples, bits 9..16 the stretch's first,
+ * bit 17 on the second core, which times itself with the 24 MHz timer (c2: the cycle counter is the first
+ * core's). PERF's 303B+SYN stage is the first core's wait for it, or with one core the three voices */
 #define JOB_CORE2 (1u << 17)
 static void core2_job(uint32_t arg)
 {
@@ -823,25 +846,27 @@ static void core2_job(uint32_t arg)
     int n = (int)(arg & 0x1FFu);
     bass303_render(&b303[1], out_r + at, n);
     stab_render(&stab, syn_buf + at, n);              /* (idle: zeros, near enough free) */
+    stab_render(&pad, pad_buf + at, n);
     if (other)
         c2.busy += plat_ticks24() - t0;
     else
         PROF_ADD(PR_303B, t0);
 }
 
-/* one stretch from sample `at`: 303 A here while the second core renders 303 B and the STAB, then each mixed
- * in, in part order (303 A first: the same sums either way) */
-#define NVOICE 3                                          /* the parts with a voice: 303 A, 303 B, STAB */
+/* one stretch from sample `at`: 303 A here while the second core renders 303 B, the STAB and the PAD, then
+ * each mixed in, in part order (303 A first: the same sums either way) */
+#define NVOICE 4                                          /* the parts with a voice: 303 A, 303 B, STAB, PAD */
 static void render_sub(uint32_t at, uint32_t n)
 {
-    static const uint8_t VPART[NVOICE] = {PART_303A, PART_303B, PART_STAB};
-    float *bb[NVOICE] = {out_l + at, out_r + at, syn_buf + at};
+    static const uint8_t VPART[NVOICE] = {PART_303A, PART_303B, PART_STAB, PART_PAD};
+    float *bb[NVOICE] = {out_l + at, out_r + at, syn_buf + at, pad_buf + at};
     int idle[NVOICE], b;
     uint32_t arg = n | at << 9, i, pt;
     int on2;
     idle[0] = b303[0].idle;                               /* idle: the render writes zeros. Read before the */
     idle[1] = b303[1].idle;                               /* second core has them */
     idle[2] = stab.idle;
+    idle[3] = pad.idle;
     on2 = plat_cpu2_run(core2_job, arg | JOB_CORE2);
     for (i = 0; i < n; i++)
         dry_l[i] = dry_r[i] = rev[i] = dly[i] = 0.0f;
@@ -906,6 +931,7 @@ void engine_render(int32_t *out_lr, uint32_t n)
         if (mot_on)
             motion_tick(&mot, n);
         fxbus_set_bpm(&fx, seq_tempo_steady(&seq));   /* (an external clock's, held steady: #51) */
+        stab_set_bpm(&pad, seq_tempo_steady(&seq));   /* (the PAD's RISE counts bars) */
         seq_advance(&seq, 0, &SINK);
         PROF_ADD(PR_SEQ, pt);
     }
@@ -955,6 +981,7 @@ void engine_init(pattern_t *patterns, song_t *song, lane_t *lanes, const sound_t
     bass303_init(&b303[0]);
     bass303_init(&b303[1]);
     stab_init(&stab);
+    stab_init_pad(&pad);
     fxbus_init(&fx, dly_buf, DLY_LEN);
     master_init(&mst);
     seq_init(&seq, patterns);

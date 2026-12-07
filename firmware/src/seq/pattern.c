@@ -24,6 +24,11 @@ void pattern_init(pattern_t *p, uint32_t seed_a, uint32_t seed_b)
             bp->gen.accent = 30;
             bp->gen.slide = 10;
         }
+        if (b == PART_PAD) {          /* long chords: very few of them, none slid */
+            bp->gen.density = 15;
+            bp->gen.accent = 10;
+            bp->gen.slide = 0;
+        }
         for (i = 0; i < NSTEPS; i++) {
             bp->step[i].note = (uint8_t)(12 * (bp->gen.base_oct + 1) + bp->gen.root);
             bp->step[i].flags = G_REST;

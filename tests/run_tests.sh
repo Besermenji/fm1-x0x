@@ -80,6 +80,8 @@ fi
 run dsp-hash sh -c "$CC $W -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/dsp_hash_test tests/host/dsp_hash_test.c firmware/src/dsp/bass303.c firmware/src/dsp/stab.c -lm && $OUT/dsp_hash_test tests/host/dsp_hash.golden"
 # the STAB: each shape's notes, silence after a release, slides, the same samples in any block sizes
 run stab sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stab_test tests/host/stab_test.c firmware/src/dsp/stab.c -lm && $OUT/stab_test"
+# the PAD, the same voice with a kind: NOISE, DRIFT, RISE
+run pad sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/pad_test tests/host/pad_test.c firmware/src/dsp/stab.c -lm && $OUT/pad_test"
 run stereo sh -c "$CC -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stereo_test tests/host/stereo_test.c firmware/src/dsp/master.c firmware/src/dsp/fxbus.c -lm && $OUT/stereo_test"
 run reverb sh -c "$CC $W -Wno-double-promotion -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/reverb_test tests/host/reverb_test.c -lm && $OUT/reverb_test"
 run master sh -c "$CC $W -Wno-double-promotion -o $OUT/master_test tests/host/master_test.c firmware/src/dsp/master.c -lm && $OUT/master_test"

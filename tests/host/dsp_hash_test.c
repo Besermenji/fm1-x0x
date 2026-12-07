@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The engine's output bit for bit: bass303 rendered over scenarios (notes, accents, slides,
+/* The engine's output bit for bit: bass303 (and the STAB and PAD) rendered over scenarios (notes, accents, slides,
  * idle gaps, swept pots, every drive / shape, lite, odd block sizes), each hashed (FNV-1a over
  * the float bits, signed zeros included) and compared with tests/host/dsp_hash.golden. A speed-up that is meant to
  * change no sample must leave every hash as it was.
@@ -197,6 +197,59 @@ static void sstab(const char *name, int shape, int blk, int sweep, int seconds)
     result(name, h, total);
 }
 
+/* ---- pad: a held chord drifting, a noise drone, a riser, and a line with every knob and the tempo swept ---- */
+enum { PAD_HELD, PAD_DRONE, PAD_RISER, PAD_SWEPT };
+static void spad(const char *name, int what, int blk, int seconds)
+{
+    static stab_t st;
+    static float out[NB];
+    uint64_t h = 0xCBF29CE484222325ull;
+    int t = 0, total = 44100 * seconds, next = 0, held = 0, step = 0;
+    ins0 = instr_now();
+    rng = 0x9AD09AD0u ^ (uint32_t)(what * 7919 + blk * 31);
+    stab_init_pad(&st);
+    stab_set_bpm(&st, 128.0f);
+    if (what != PAD_SWEPT) {
+        stab_set(&st, PAD_DRIFT, what == PAD_HELD ? 80 : 110);
+        stab_set(&st, PAD_NOISE, what == PAD_DRONE ? 127 : what == PAD_RISER ? 50 : 0);
+        stab_set(&st, PAD_RISE, what == PAD_RISER ? 2 : 0);            /* 2 bars: 3.75 s */
+    }
+    while (t < total) {
+        int n = blksz(blk);
+        if (n > total - t)
+            n = total - t;
+        if (t >= next) {
+            if (what != PAD_SWEPT) {                                    /* one note, released near the end */
+                if (!t)
+                    stab_note_on(&st, 45, 0, 0);
+                else
+                    stab_note_off(&st);
+                next = t ? total : total - 44100;
+            } else {
+                if ((rnd() % 4) == 0 && held) {
+                    stab_note_off(&st);
+                    held = 0;
+                } else if ((rnd() % 3) != 0) {
+                    int note = 40 + (int)(rnd() % 24), acc = (rnd() % 3) == 0, sl = (rnd() % 4) == 0;
+                    stab_note_on(&st, note, acc, sl && held);
+                    held = 1;
+                }
+                next = t + 5292;
+                if ((++step % 2) == 0) {
+                    int p = (int)(rnd() % PAD_NPARAMS);
+                    stab_set(&st, p, (int)(rnd() % (unsigned)(pad_param(p)->max + 1)));
+                }
+                if ((step % 7) == 0)
+                    stab_set_bpm(&st, (float)(60 + rnd() % 200));
+            }
+        }
+        stab_render(&st, out, n);
+        h = fnv(h, out, n);
+        t += n;
+    }
+    result(name, h, total);
+}
+
 static void scenarios(void)
 {
     nsc = 0;
@@ -220,6 +273,10 @@ static void scenarios(void)
     sstab("stab_5th_blk256", STAB_FIFTH, 256, 1, 6);
     sstab("stab_sus4_blk1", STAB_SUS4, 1, 0, 2);
     sstab("stab_phryg_sweep", STAB_PHRYG, 37, 1, 6);
+    spad("pad_held_drift", PAD_HELD, 0, 8);
+    spad("pad_noise_drone", PAD_DRONE, 256, 8);
+    spad("pad_riser", PAD_RISER, 37, 6);
+    spad("pad_swept", PAD_SWEPT, 0, 8);
 }
 
 int main(int argc, char **argv)

@@ -39,7 +39,7 @@
  *                                R repeats (1-8), the parts muted
  *   pcmap PC PAT                 PC (0..127) plays pattern PAT (1-32), "-" nothing
  *   sound PART NAME VALUE        a sound param by its screen name (a number, or a switch's label); the part's voice, then
- *                                the mixer (LEVEL REV DLY PAN). SUB and PAD have no voice yet
+ *                                the mixer (LEVEL REV DLY PAN). SUB has no voice yet
  *   dumpline PART | dumpsound PART | dumpsong   the line / sound / tempo, song and PC map as the commands above
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
  *   peakreset                    restart the output peak (expect peak_db_min / peak_db_max)
@@ -998,7 +998,7 @@ static int song_int(const char *s, int lo, int hi, int *v)
 /* the sound param NAME of PART (its voice's, then the mixer's): target, voice, index; 0 if there is none */
 static int song_param(int part, const char *name, int *t, int *v, int *i)
 {
-    int k, tt = part < NBASS ? T_303 : part == PART_STAB ? T_SYN : -1;
+    int k, tt = part < NBASS ? T_303 : engine_has_voice(part) ? T_SYN : -1;
     for (k = 0; tt >= 0 && k < NPARAMS_MAX; k++) {
         const x0x_param_t *d = tt == T_SYN && k == SYN_TAG ? 0 : engine_param(tt, part, k);
         if (d && !strcasecmp(d->name, name)) {
@@ -1312,12 +1312,12 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
     }
     if (!strcmp(c, "dumpsound")) {
         if (engine_has_voice(part))
-            song_print_params(part, part < NBASS ? T_303 : T_SYN, part == PART_STAB);
+            song_print_params(part, part < NBASS ? T_303 : T_SYN, part >= NBASS);
         song_print_params(part, T_MIX, 0);
         return 0;
     }
     if (!strcmp(c, "sound")) {
-        int t, v, i, val = -1, k;
+        int t, v, i, val = -1, k, by_label;
         const x0x_param_t *d;
         if (nw != 4)
             SONG_FAIL("sound PART NAME VALUE");
@@ -1328,6 +1328,9 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
         for (k = 0; d->names && k <= d->max; k++)
             if (!strcasecmp(d->names[k], w[3]))
                 val = k;
+        by_label = d->names && d->names[d->max][0] >= '0' && d->names[d->max][0] <= '9';   /* Rise: "3" is no bars */
+        if (val < 0 && by_label)
+            SONG_FAIL("sound %s %s: '%s' is not %s..%s or a label", w[1], d->name, w[3], d->names[0], d->names[d->max]);
         if (val < 0 && !song_int(w[3], 0, d->max, &val))
             SONG_FAIL("sound %s %s: '%s' is not 0..%d%s", w[1], d->name, w[3], d->max, d->names ? " or a label" : "");
         pref_set(PR(R_ENG, t, v, i), val);
@@ -1746,7 +1749,7 @@ int main(int argc, char **argv)
            render_budget_ns_total > 0 ? 100.0 * render_ns_total / render_budget_ns_total : 0.0,
            fails ? ", EXPECTATIONS FAILED" : "");
     if (getenv("X0X_PROFILE")) {
-        static const char *const N[ENG_PROF_N] = {"303A", "303B+STAB", "FX", "MASTER", "SEQ"};
+        static const char *const N[ENG_PROF_N] = {"303A", "303B+SYN", "FX", "MASTER", "SEQ"};
         uint64_t tot = 0;
         int k;
         for (k = 0; k < ENG_PROF_N; k++)
