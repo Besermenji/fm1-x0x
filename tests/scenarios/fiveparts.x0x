@@ -1,5 +1,5 @@
 # The parts beyond the 303s: their lines play on NOTES OUT, take a step's chance (a T_PROB lane), are undone
-# and saved like the 303s'. The STAB has a voice; SUB and PAD none yet.
+# and saved like the 303s'. The STAB and the PAD have voices; SUB none yet.
 wait 300
 # the STAB (ALGORITHM, from 303 A), all 16 steps
 turn ALGO 2
@@ -62,15 +62,13 @@ wait 300
 expect gate2.15 1
 expect gate4.3 0
 shot fp_saved.png
-# MIDI notes in on SUB's and PAD's channels (5, 6): no voice, nothing plays, never a 303
+# MIDI notes in on SUB's channel (5): no voice, nothing plays, never a 303
 wait 1000
 peakreset
 midi 94 24 7F
-midi 95 48 7F
 wait 600
 expect peak_db_max -80
 midi 84 24 00
-midi 85 48 00
 # the same on channel 2 plays 303 A (so the check above can fail)
 midi 91 3C 7F
 wait 600
@@ -89,11 +87,28 @@ wait 1500
 peakreset
 wait 300
 expect peak_db_max -40
-# its knobs on channel 4: CC 16 is CUTOFF (a T_SYN pot, voice 2)
+# channel 6 plays the PAD (a slow attack: given time to come up)
+reboot
+wait 300
+peakreset
+midi 95 3C 7F
+wait 900
+expect peak_db_min -40
+midi 85 3C 00
+# its knobs on channel 6: CC 30 is RISE (a T_SYN pot, voice 4, Off..16 bars)
+midi B5 1E 7F
+wait 300
+expect sound4.4.14 5
+midi B5 1E 00
+wait 300
+expect sound4.4.14 0
+reboot
+wait 300
+# the STAB's knobs on channel 4: CC 16 is CUTOFF (a T_SYN pot, voice 2)
 midi B3 10 7F
 wait 300
 expect sound4.2.0 127
-# a screen reader on a sound page: the STAB's knobs; on SUB's, told there is no voice
+# a screen reader on a sound page: the STAB's knobs and the PAD's; on SUB's, told there is no voice
 turn ALGO 2
 expect part 2
 listen
@@ -107,4 +122,10 @@ wait 600
 where
 wait 600
 said SUB. NO VOICE YET, NOTES OUT ONLY
+turn ALGO 1
+expect part 4
+wait 600
+where
+wait 600
+said PAD TONE: CUTOFF 52
 wait 300

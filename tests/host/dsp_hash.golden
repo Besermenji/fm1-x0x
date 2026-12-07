@@ -18,3 +18,7 @@ stab_m7_sweep 417c44db12606b3b
 stab_5th_blk256 d457f0d90a2204f2
 stab_sus4_blk1 c8ccd302cea372d1
 stab_phryg_sweep 4bdf3b712799ebec
+pad_held_drift 9b9ca90e80a57990
+pad_noise_drone d58f6e320c8eb50d
+pad_riser 0866b520fe98f609
+pad_swept 61463c5740a3ef2d

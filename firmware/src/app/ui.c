@@ -14,7 +14,7 @@
 #include "../dsp/fastmath.h"
 #include "../dsp/master.h"
 #include "../dsp/bass303.h"                    /* BASS303_* (the 303's pages) */
-#include "../dsp/stab.h"                       /* STAB_* (the STAB's pages) */
+#include "../dsp/stab.h"                       /* STAB_*, PAD_* (the STAB's and the PAD's pages) */
 #include "undo.c"
 
 /* ================================================================ model === */
@@ -118,7 +118,7 @@ static pattern_t *cur_pat(void) { return pat_of(ui.part); }    /* the pattern th
 static int part_view(void) { return ui.view == V_PART || ui.view == V_SEQ || ui.view == V_GEN; }
 static int steps_view(void) { return ui.view == V_PART || ui.view == V_SEQ; }   /* the keys are the part's steps */
 static song_t *song(void) { return &proj.arr.song; }
-static int no_voice(void) { return !engine_has_voice(ui.part); }   /* SUB, PAD: no sound pages yet */
+static int no_voice(void) { return !engine_has_voice(ui.part); }   /* SUB: no sound pages yet */
 static int bidx(void) { return ui.part; }             /* the part on screen: its line, its keyboard state */
 static int kbd_on(void) { return ui.rec || ui.freeplay[bidx()]; }   /* the keys a keyboard */
 static uint8_t kbd_held_note[NPARTS];
@@ -733,13 +733,16 @@ static void build_pages(void)
         pg_grp = GR_SOUND;
         if (no_voice())
             break;                                     /* (no voice yet: no knobs) */
-        if (ui.part == PART_STAB) {
+        if (ui.part == PART_STAB || ui.part == PART_PAD) {   /* the same voice (stab.h) */
             add_page("TONE", PR(R_ENG, T_SYN, b, STAB_CUTOFF), PR(R_ENG, T_SYN, b, STAB_RESO),
                      PR(R_ENG, T_SYN, b, STAB_ENVMOD), PR(R_ENG, T_SYN, b, STAB_FDECAY));
             add_page("CHORD", PR(R_ENG, T_SYN, b, STAB_SHAPE), PR(R_ENG, T_SYN, b, STAB_ATTACK),
                      PR(R_ENG, T_SYN, b, STAB_DECAY), PR(R_ENG, T_SYN, b, STAB_VOLUME));
             add_page("ENV", PR(R_ENG, T_SYN, b, STAB_SUSTAIN), PR(R_ENG, T_SYN, b, STAB_RELEASE),
                      PR(R_ENG, T_SYN, b, STAB_DETUNE), PR(R_ENG, T_SYN, b, STAB_DRIVE));
+            if (ui.part == PART_PAD)
+                add_page("AIR", PR(R_ENG, T_SYN, b, PAD_DRIFT), PR(R_ENG, T_SYN, b, PAD_NOISE),
+                         PR(R_ENG, T_SYN, b, PAD_RISE), NONE);
             break;
         }
         add_page("TONE", PR(R_ENG, T_303, b, BASS303_CUTOFF), PR(R_ENG, T_303, b, BASS303_RESO),
@@ -1234,10 +1237,10 @@ static void save_project(void)
 /* PERF: what the FM-1 measures of itself, a window a second: the clock (the core's cycle counter
  * against the 24 MHz timer), the audio load and its peak, dropouts, stall cycles (when switched on),
  * and each stage's share of the CPU (the engine times them: engine.h ENG_PROF_N). PERF TEST plays
- * three patterns of its own (one 303, both, both and the STAB, dense) on the factory
+ * three patterns of its own (one 303, both, both with the STAB and the PAD, dense) on the factory
  * sound, 1 s to settle and 3 s measured each, and keeps the table; then it puts back the project's
  * patterns, sound, tempo, mutes, chain and song mode. The project itself is never written. */
-static const char *const PT_N[3] = {"ONE 303", "BOTH 303S", "303S+STAB"};
+static const char *const PT_N[3] = {"ONE 303", "BOTH 303S", "303S+SYN"};
 static pattern_t perf_bench[3] X0X_POOL;
 static sound_t perf_snd X0X_POOL;
 
@@ -1285,8 +1288,8 @@ static void perf_window(int force)
     perf.have = 1;
 }
 
-/* the test's patterns: 0 one 303 line, 1 both, 2 both and the STAB, dense (the most notes, accents and
- * slides) */
+/* the test's patterns: 0 one 303 line, 1 both, 2 both with the STAB and the PAD, dense (the most notes,
+ * accents and slides) */
 static void perf_build(void)
 {
     int i, b;
@@ -1294,7 +1297,7 @@ static void perf_build(void)
         pattern_t *p = &perf_bench[i];
         pattern_init(p, 0x3B0u + 977u * (uint32_t)i, 0x5A1u + 613u * (uint32_t)i);
         for (b = 0; b < NPARTS; b++) {
-            if (!(b == 0 || (i && b < NBASS) || (i == 2 && b == PART_STAB)))
+            if (!(b == 0 || (i && b < NBASS) || (i == 2 && (b == PART_STAB || b == PART_PAD))))
                 continue;
             if (i == 2) {
                 p->part[b].gen.density = 100;
@@ -1376,6 +1379,10 @@ static void perf_test_tick(void)
         engine_sound_defaults(&perf_snd);
         perf_snd.v[T_SYN][PART_STAB][STAB_SHAPE] = STAB_M7;    /* its busiest: four notes, held */
         perf_snd.v[T_SYN][PART_STAB][STAB_SUSTAIN] = 127;
+        perf_snd.v[T_SYN][PART_PAD][STAB_SHAPE] = STAB_M7;     /* the PAD's: four notes, held, noise, drift */
+        perf_snd.v[T_SYN][PART_PAD][STAB_SUSTAIN] = 127;
+        perf_snd.v[T_SYN][PART_PAD][PAD_DRIFT] = 127;
+        perf_snd.v[T_SYN][PART_PAD][PAD_NOISE] = 64;
         engine_apply_sound(&perf_snd);
         engine_motion_enable(0);
         engine_guard_enable(0);
@@ -3255,7 +3262,7 @@ static void draw_c1_stack(int y)                     /* under the interrupts' st
 }
 static void draw_perf(int band)
 {
-    static const char *const SN[ENG_PROF_N] = {"303A", "303B+STAB", "FX", "MASTER", "SEQ"};
+    static const char *const SN[ENG_PROF_N] = {"303A", "303B+SYN", "FX", "MASTER", "SEQ"};
     char t[40], *q;
     int k;
     if (band == 0) {

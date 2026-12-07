@@ -11,6 +11,13 @@
 #define STAB_ACCENT_GAIN 1.35f           /* ... and this much louder (+2.6 dB) */
 #define STAB_LEVEL 0.55f                 /* the chord's sum, scaled by 1 / sqrt(notes), into the filter */
 #define STAB_OUT 2.0f                    /* +6 dB after it: at the defaults, about as loud as a factory 303 */
+#define PAD_DRIFT_OCT 2.0f               /* DRIFT at 127: the cutoff this far either way ... */
+#define PAD_DRIFT_HZ 0.05f               /* ... and the LFO from here (0) to ten times it (127) */
+#define PAD_NOISE_LEVEL 1.0f             /* the noise's peak into the filter, which takes most of white noise away */
+#define PAD_FC_MIN 50.0f                 /* its filter's floor (the STAB's is 200 Hz): room for DRIFT and RISE */
+#define PAD_RISE_OCT 4.0f                /* a riser's cutoff starts this far below the knob */
+#define PAD_RISEN 0xFFFFFFFFu
+#define PAD_RISE_K (4294967296.0f / (240.0f * STAB_SR))   /* a bar's step a sample at 1 BPM: 240 s a bar */
 
 static const char *const shape_names[STAB_NSHAPES] = { "Min", "m7", "5th", "Sus4", "Phryg" };
 
@@ -38,9 +45,36 @@ static const x0x_param_t params[STAB_NPARAMS] = {
     { "Drive", 127, 25, 0 },         /* 0 = bypass */
 };
 
+static const char *const rise_names[] = { "Off", "1", "2", "4", "8", "16" };   /* bars */
+static const float rise_k_of[] = { 0.0f, PAD_RISE_K, PAD_RISE_K / 2.0f, PAD_RISE_K / 4.0f, PAD_RISE_K / 8.0f,
+                                   PAD_RISE_K / 16.0f };
+
+/* the PAD's: the STAB's names, a pad's values, then its own three */
+static const x0x_param_t pad_params[PAD_NPARAMS] = {
+    { "Cutoff", 127, 52, 0 },
+    { "Reso", 127, 30, 0 },
+    { "EnvMod", 127, 16, 0 },
+    { "FDecay", 127, 90, 0 },
+    { "Shape", STAB_NSHAPES - 1, STAB_M7, shape_names },
+    { "Attack", 127, 106, 0 },       /* about 1 s */
+    { "Decay", 127, 80, 0 },
+    { "Volume", 127, 110, 0 },
+    { "Sustn", 127, 127, 0 },
+    { "Rel", 127, 80, 0 },           /* about 3.5 s to -60 dB */
+    { "Detune", 127, 60, 0 },
+    { "Drive", 127, 0, 0 },
+    { "Drift", 127, 40, 0 },         /* 0 = off */
+    { "Noise", 127, 0, 0 },          /* 0 the chord .. 127 noise alone */
+    { "Rise", 5, 0, rise_names },
+};
+
 int stab_nparams(void) { return STAB_NPARAMS; }
 const x0x_param_t *stab_param(int i) { return (i >= 0 && i < STAB_NPARAMS) ? &params[i] : 0; }
-int stab_get(const stab_t *s, int i) { return (i >= 0 && i < STAB_NPARAMS) ? s->pot[i] : 0; }
+int pad_nparams(void) { return PAD_NPARAMS; }
+const x0x_param_t *pad_param(int i) { return (i >= 0 && i < PAD_NPARAMS) ? &pad_params[i] : 0; }
+static const x0x_param_t *param_of(const stab_t *s, int i) { return s->kind == STAB_KIND_PAD ? pad_param(i) : stab_param(i); }
+int stab_get(const stab_t *s, int i) { return param_of(s, i) ? s->pot[i] : 0; }
+void stab_set_bpm(stab_t *s, float bpm) { s->bpm = fm_clampf(bpm, 20.0f, 300.0f); }
 
 /* the per-sample multiplier of an exponential with time constant ms */
 static float tau_coeff(float ms) { return fm_expf(-1000.0f / (ms * STAB_SR)); }
@@ -65,13 +99,14 @@ static void tune(stab_t *s)
 
 void stab_set(stab_t *s, int i, int v)
 {
+    const x0x_param_t *d = param_of(s, i);
     float n;
-    if (i < 0 || i >= STAB_NPARAMS)
+    if (!d)
         return;
     if (v < 0)
         v = 0;
-    if (v > params[i].max)
-        v = params[i].max;
+    if (v > d->max)
+        v = d->max;
     s->pot[i] = (uint8_t)v;
     n = (float)v * (1.0f / 127.0f);
     switch (i) {
@@ -113,6 +148,18 @@ void stab_set(stab_t *s, int i, int v)
         s->drive_on = v > 0;
         dsp_shape_prep(&s->shape, 0.6f + 5.4f * n, 0);
         break;
+    case PAD_DRIFT:
+        s->drift = PAD_DRIFT_OCT * n;
+        s->lfo_inc = (uint32_t)(int32_t)(PAD_DRIFT_HZ * fm_exp2f(n * 3.321928095f) * DSP_PHASE_PER_HZ);  /* log2(10) */
+        break;
+    case PAD_NOISE:
+        s->noise = n;
+        break;
+    case PAD_RISE:
+        s->rise_k = rise_k_of[v];
+        if (!v)
+            s->rise = PAD_RISEN;                    /* Off ends a rise: turned on again, it waits for a new note */
+        break;
     }
 }
 
@@ -122,7 +169,7 @@ static void clear_filter(stab_t *s)
     s->shape_st[0] = s->shape_st[1] = 0.0f;
 }
 
-void stab_init(stab_t *s)
+static void init(stab_t *s, int kind)
 {
     static const float start[STAB_VOICES] = { 0.0f, 0.37f, 0.71f, 0.13f };   /* apart: no pile-up */
     uint8_t *p = (uint8_t *)s;
@@ -136,14 +183,22 @@ void stab_init(stab_t *s)
     s->fb_a1 = x;
     s->root = 57;
     s->nv = STAB_VOICES;                   /* (tune() below then glides none of them from 0) */
-    for (i = 0; i < STAB_NPARAMS; i++)
-        stab_set(s, i, params[i].def);
+    s->kind = (uint8_t)kind;
+    s->rng = 0x2545F491u;
+    s->lfo = 0xC0000000u;                  /* three quarters round: the triangle at 0, rising */
+    s->rise = PAD_RISEN;
+    s->bpm = 120.0f;
+    for (i = 0; param_of(s, i); i++)
+        stab_set(s, i, param_of(s, i)->def);
     for (i = 0; i < STAB_VOICES; i++) {
         s->phase[i] = start[i];
         s->inc[i] = s->inc_to[i];
     }
     s->idle = 1;
 }
+
+void stab_init(stab_t *s) { init(s, STAB_KIND_STAB); }
+void stab_init_pad(stab_t *s) { init(s, STAB_KIND_PAD); }
 
 void stab_note_on(stab_t *s, int note, int accent, int slide)
 {
@@ -158,12 +213,16 @@ void stab_note_on(stab_t *s, int note, int accent, int slide)
         s->stage = STAB_ENV_ATTACK;                 /* (from where the amp is: no click) */
         s->fenv = 1.0f;
         s->ctl = 0;
+        s->rise = s->rise_k > 0.0f ? 0u : PAD_RISEN;
     }
     if (s->idle) {
         s->idle = 0;
         s->ctl = 0;
         s->snap = 1;
         s->gain = s->vol_g * (s->accent ? STAB_ACCENT_GAIN : 1.0f);   /* from silence: nothing to glide */
+        if (s->rise_k > 0.0f)
+            s->gain = 0.0f;                         /* (a riser's gain starts at 0) */
+        s->noise_at = s->noise;
     }
     s->gate = 1;
 }
@@ -178,6 +237,7 @@ void stab_note_off(stab_t *s)
 
 void stab_render(stab_t *s, float *out, int n)
 {
+    const int pad = s->kind == STAB_KIND_PAD;
     int i = 0, j;
 
     if (!s->idle) {
@@ -191,12 +251,28 @@ void stab_render(stab_t *s, float *out, int n)
         float f_b0 = s->c_b0, k = s->c_k, g2 = s->c_g2;
         float amp = s->amp, fenv = s->fenv;
         int stage = s->stage, ctl = s->ctl;
+        /* the PAD's: the noise crossfade, and RISE's step a sample at this tempo (0: Off, or a STAB) */
+        float noise_at = s->noise_at;
+        const uint32_t rise_inc = (uint32_t)(int32_t)(s->bpm * s->rise_k);
+        uint32_t rise = s->rise, rng = s->rng;
+        float r = 1.0f;                        /* how far the riser has come, 0..1 */
 
         for (; i < n; i++) {
-            float x = 0.0f, y;
+            float x = 0.0f, y, to = gain_to;
+            if (rise_inc) {
+                r = (float)(int32_t)(rise >> 1) * (1.0f / 2147483648.0f);
+                to *= r * r;
+                rise = rise_inc < PAD_RISEN - rise ? rise + rise_inc : PAD_RISEN;
+            }
             if (!ctl) {                            /* a new set of filter coefficients */
-                float fc, fx, t_b0, t_k, t_g2;
-                fc = fm_clampf(s->cutoff * fm_exp2f(depth * fenv), 200.0f, 16000.0f);
+                float fc, fx, t_b0, t_k, t_g2, oct = depth * fenv;
+                if (pad) {                         /* DRIFT's triangle here, and the riser's climb */
+                    const uint32_t ph = s->lfo + (uint32_t)i * s->lfo_inc;
+                    const float t = (float)(int32_t)(ph >> 1) * (1.0f / 2147483648.0f);
+                    oct += s->drift * (4.0f * fm_fabsf(t - 0.5f) - 1.0f);
+                    oct -= PAD_RISE_OCT * (1.0f - r);
+                }
+                fc = fm_clampf(s->cutoff * fm_exp2f(oct), pad ? PAD_FC_MIN : 200.0f, 16000.0f);
                 TB_COEFFS(fc, STAB_SR, s->reso, fx, t_b0, t_k, t_g2);
                 if (s->snap) {
                     f_b0 = t_b0, k = t_k, g2 = t_g2;
@@ -209,6 +285,7 @@ void stab_render(stab_t *s, float *out, int n)
                 }
                 fenv = fm_flush(fenv);             /* (a held pad's runs down to nothing) */
                 amp = fm_flush(amp);
+                noise_at = fm_flush(noise_at);
                 ctl = STAB_CTRL;
             }
             ctl--;
@@ -237,6 +314,13 @@ void stab_render(stab_t *s, float *out, int n)
                 s->inc[j] = inc + (s->inc_to[j] - inc) * STAB_GLIDE_A;
             }
             x *= norm;
+            if (pad) {                             /* NOISE: white, crossfaded with the chord */
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                noise_at += (s->noise - noise_at) * STAB_GAIN_A;
+                x = x * (1.0f - noise_at) + (float)(int32_t)rng * (noise_at * (PAD_NOISE_LEVEL / 2147483648.0f));
+            }
 
             f_b0 += s->d_b0;
             k += s->d_k;
@@ -245,7 +329,7 @@ void stab_render(stab_t *s, float *out, int n)
 
             if (s->drive_on)
                 y = dsp_shape(&s->shape, y, s->shape_st);
-            gain += (gain_to - gain) * STAB_GAIN_A;
+            gain += (to - gain) * STAB_GAIN_A;
             out[i] = y * amp * gain * STAB_OUT;
 
             if (stage == STAB_ENV_RELEASE && amp < STAB_IDLE_AMP) {
@@ -259,9 +343,11 @@ void stab_render(stab_t *s, float *out, int n)
         s->c_b0 = f_b0, s->c_k = k, s->c_g2 = g2;
         s->amp = amp, s->fenv = fenv, s->gain = gain;
         s->stage = stage, s->ctl = ctl;
+        s->rise = rise, s->rng = rng, s->noise_at = noise_at;
         if (s->idle)
             clear_filter(s);                       /* the next note starts from a clean filter */
     }
+    s->lfo += (uint32_t)n * s->lfo_inc;            /* (silent or not) */
     for (; i < n; i++)
         out[i] = 0.0f;
 }

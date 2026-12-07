@@ -1,9 +1,9 @@
 # X0X
 
-X0X turns your M-VAVE FM-1 into two 303s and a chord STAB, in stereo, made to play beside a drum
-machine. Each part can play its own pattern. You can arrange patterns into a song, record your knob
-moves, and give single steps a sound and a chance of their own. There are two more parts, SUB and
-PAD. Their sounds aren't built yet: you can write their lines, and they go out as MIDI notes.
+X0X turns your M-VAVE FM-1 into two 303s, a chord STAB and a PAD, in stereo, made to play beside a
+drum machine. Each part can play its own pattern. You can arrange patterns into a song, record your knob
+moves, and give single steps a sound and a chance of their own. There is one more part, SUB. Its
+sound isn't built yet: you can write its line, and it goes out as MIDI notes.
 
 ![A drawing of the FM-1 running X0X. On the left the knobs MASTER (volume), SELECT (page), PRESETS (pattern) and ALGORITHM (part), with OCT- and OCT+ below them (16 steps back and forward); the screen in the middle; on the right KNOB1 to KNOB4 (the page's four values) above two rows of buttons: FX (effects), SEL (list all), ENV (hold: accent), LFO (mixer), EDIT (sound), GLO (settings), then HOME (pattern, song), SAVE (save; hold: copy), ARP (TB-3PO), SEQ (steps), PLAY/STOP and REC (record). Below, the black keys (the first five are the five parts: mutes and mixer) and the white keys (steps; on HOME, patterns). Section 3 lists each control.](img/fm1-panel.svg "The FM-1 (a drawing), running X0X, each control labeled")
 
@@ -207,7 +207,7 @@ MUTE). Until you first press a button, it says HOLD ANY BUTTON: WHAT IT DOES.
 ## 5. The parts
 
 There are five parts: two identical 303s, then STAB, SUB and PAD. Each has its own line, and the
-303s and the STAB each have their own sound. Everything below about steps, long notes, the keyboard,
+303s, the STAB and the PAD each have their own sound. Everything below about steps, long notes, the keyboard,
 SEQ and TB-3PO works the same for every part.
 
 **The STAB** plays chords. A step's note is the root, and SHAPE picks the chord on it. It plays one
@@ -216,9 +216,15 @@ the next chord without starting the envelopes again, and an accent is louder and
 further. TB-3PO writes lines for it too, with fewer notes, accents and slides than for a 303. Its
 factory sound sends it to the reverb and delay.
 
-**SUB and PAD** have no sound of their own yet: their sound page (EDIT) says NO VOICE YET.
-Their steps, mutes, song, motion and chance work, and their notes go out on NOTES OUT, on MIDI
-channels 5 and 6. Their MIX strip is ready for when their sounds arrive.
+**The PAD** is the STAB's chord voice made wide and slow, for intros, breakdowns and long held
+sections. It plays chords by the same rules, comes up gently and fades out over a few seconds. A
+line of ties holds one chord for as long as it plays, round the pattern and on. It can also add
+noise, move its own filter, and rise over several bars into a drop. TB-3PO writes very few notes
+for it, and no slides. Its factory sound sits deep in the reverb.
+
+**SUB** has no sound of its own yet: its sound page (EDIT) says NO VOICE YET. Its steps, mutes,
+song, motion and chance work, and its notes go out on NOTES OUT, on MIDI channel 5. Its MIX strip
+is ready for when its sound arrives.
 
 **Steps.** Press a white key to turn that step on, and tap it again to turn it off. To edit a
 step, press SEQ, hold the step's key and turn the knobs. KNOB 1 sets the note, KNOB 2 the gate
@@ -261,6 +267,15 @@ On the STAB, EDIT has three pages. TONE has CUTOFF, RESO, ENVMOD and FDECAY (the
 decay). CHORD has SHAPE (Min, m7, 5th, Sus4 or Phryg, the Phrygian flat second), ATTACK, DECAY and
 VOLUME. ENV has SUSTN, REL, DETUNE and DRIVE. SHAPE starts at m7. With SUSTN at 0 the chord is a
 short stab; turn it up and it holds as long as the note.
+
+The PAD has the STAB's three pages, with its own factory settings, and a fourth, AIR:
+
+- **DRIFT** moves the filter slowly up and down. Turning it up goes further, and a little faster.
+- **NOISE** fades from the chord into noise. All the way up, only the noise is left, and CUTOFF,
+  RESO and DRIFT shape it into a drone.
+- **RISE** (Off, 1, 2, 4, 8 or 16 bars) brings each new note up from silence, opening the filter as
+  it goes, over that many bars of the tempo. A tie or a slide carries on with the rise. Turned on
+  while a note is held, it waits for the next one.
 
 A pattern can be up to 64 steps long. The white keys show 16 at a time. Press OCT+ to move to the
 next 16 and OCT- to go back, and the top line shows which 16 you're on.
@@ -578,12 +593,12 @@ GLO > PERFORMANCE shows how hard the FM-1 is working, updated every second. You'
 load and its peak, any dropouts, and how much of the processor each part is using.
 
 For a proper measurement, press SEL and choose RUN PERF TEST. X0X plays three patterns of its own
-for about 15 seconds: ONE 303, BOTH 303S, then 303S+STAB, both 303s and the STAB as busy as they
-get. Then it puts your project back exactly as it was and shows the results. Press HOME or PLAY to
+for about 15 seconds: ONE 303, BOTH 303S, then 303S+SYN, both 303s with the STAB and the PAD as
+busy as they get. Then it puts your project back exactly as it was and shows the results. Press HOME or PLAY to
 stop the test early.
 
-X0X uses both of the FM-1's processor cores. 303B and the STAB play on the second core, so the
-303B+STAB share on the performance page is the time the first core waits for them. CORE 2 is the
+X0X uses both of the FM-1's processor cores. 303B, the STAB and the PAD play on the second core, so
+the 303B+SYN share on the performance page is the time the first core waits for them. CORE 2 is the
 second core's own work, with its busiest moment in brackets. The test's results show each core in
 its own column, 1ST CORE and 2ND CORE. On one FM-1, with one or both 303s playing, the first core
 was about 30% busy.
@@ -606,8 +621,8 @@ Under the cores, the page shows the voltages X0X runs the processor's two suppli
 1.40V. At those voltages, some FM-1s misread their memory when both cores are busy.
 
 When the FM-1 gets close to its limit, X0X lightens the load by itself instead of dropping out. The
-303s stop oversampling, so bright, resonant notes get a touch grittier (the STAB never oversamples,
-so it sounds the same). While this is happening, GUARD lights up in amber next to the audio load,
+303s stop oversampling, so bright, resonant notes get a touch grittier (the STAB and the PAD never
+oversample, so they sound the same). While this is happening, GUARD lights up in amber next to the audio load,
 and it switches off again after three quiet seconds. The performance page counts how often it has
 kicked in (GUARD 3x).
 
@@ -672,7 +687,8 @@ part listens on its own channel. These are the defaults:
 | Channel 2 | 303A. Overlapping notes slide, and a velocity of 100 or more plays an accent. |
 | Channel 3 | 303B, in the same way. |
 | Channel 4 | The STAB. A note is the chord's root. Overlapping notes slide, and a velocity of 100 or more plays an accent. |
-| Channels 5, 6 | SUB and PAD. They have no voice yet, so incoming notes there play nothing. |
+| Channel 5 | SUB. It has no voice yet, so incoming notes there play nothing. |
+| Channel 6 | The PAD, in the same way as the STAB. |
 | Clock | X0X follows an incoming MIDI clock automatically, and goes back to its own tempo half a second after the clock stops. Start, Stop and Continue start and stop the patterns. |
 
 Use GLO to set each part's channel (303A MIDI CH to PAD MIDI CH), or OFF to ignore its notes. That's
@@ -711,16 +727,17 @@ with no MIDI learn. Its first banks match CTL-1's, so CTL-1 plays these knobs as
 
 On a part's channel (303A on 2, 303B on 3, STAB on 4, SUB on 5, PAD on 6):
 
-| CC | A 303 | The STAB |
+| CC | A 303 | The STAB and the PAD |
 |---|---|---|
 | 7, 10, 91, 93 | Level, pan, reverb send, delay send | The same |
 | 16–19 | CUTOFF, RESO, ENVMOD, DECAY | CUTOFF, RESO, ENVMOD, FDECAY |
 | 20–23 | ACCENT, WAVE, DRIVE, SLIDE | SHAPE, ATTACK, DECAY, VOLUME |
 | 24–27 | TUNE, VOLUME, DRVTYP, ACCDEC | SUSTN, REL, DETUNE, DRIVE |
+| 28–30 | | The PAD only: DRIFT, NOISE, RISE |
 | 74, 71, 75 | CUTOFF, RESO, DECAY again | CUTOFF, RESO, FDECAY again |
 
-CCs 74, 71 and 75 are taken in, never sent. For now, SUB and PAD answer only their level, pan and
-sends (7, 10, 91 and 93).
+CCs 74, 71 and 75 are taken in, never sent. For now, SUB answers only its level, pan and sends (7,
+10, 91 and 93).
 
 On MIX MIDI CH:
 
@@ -859,9 +876,9 @@ PAN goes from L64 through C (the middle) to R63.
 
 </details>
 
-<details><summary>STAB</summary>
+<details><summary>STAB and PAD</summary>
 
-| STAB setting | Range |
+| STAB and PAD setting | Range |
 |---|---|
 | Cutoff | 200 Hz to 8 kHz |
 | Reso | 0–127 |
@@ -875,6 +892,9 @@ PAN goes from L64 through C (the middle) to R63.
 | Volume | 0–127; 0 is silent |
 | Detune | 0–20 cents |
 | Drive | 0–127; 0 is off |
+| Drift (PAD) | 0–127; 0 is still. At the top, 2 octaves either way, once every 2 seconds |
+| Noise (PAD) | 0–127: from the chord alone to noise alone |
+| Rise (PAD) | Off, 1, 2, 4, 8 or 16 bars |
 
 </details>
 

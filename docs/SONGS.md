@@ -42,7 +42,7 @@ A chart is refused, and nothing changes, for: a token that is none of the above 
 here), a note below C0 or above C8, no steps or more than 64, and a tie that names no note when the chart has no
 note step to carry.
 
-The parts are `303A`, `303B`, `STAB`, `SUB` and `PAD`. SUB and PAD take charts but have no voice yet (#5, #6).
+The parts are `303A`, `303B`, `STAB`, `SUB` and `PAD`. SUB takes charts but has no voice yet (#5).
 
 ## The song file
 
@@ -82,9 +82,10 @@ One statement a line; indentation is free.
 
 **Sound params** are named as the panel names them, in any case: a 303's `Cutoff Reso EnvMod Decay Accent Wave
 Tune Volume Drive DrvTyp Slide AccDec`; the STAB's `Cutoff Reso EnvMod FDecay Shape Attack Decay Volume Sustn Rel
-Detune Drive`; and every part's mixer, `LEVEL REV DLY PAN`. A value is a number from 0 up to the param's maximum
-(127 for a knob), or a switch's label (`Wave Sqr`, `Shape m7`, `DrvTyp RAT`). A part with no voice (SUB, PAD)
-takes only the mixer's.
+Detune Drive`; the PAD's, the STAB's twelve and `Drift Noise Rise`; and every part's mixer, `LEVEL REV DLY PAN`. A
+value is a number from 0 up to the param's maximum (127 for a knob), or a switch's label (`Wave Sqr`, `Shape m7`,
+`DrvTyp RAT`). `Rise` takes its labels only, `Off 1 2 4 8 16`, in bars (`Rise 4` is
+4 bars). A part with no voice (SUB) takes only the mixer's.
 
 Errors name the line: `song.x0s:7: bad step 'H2'`.
 

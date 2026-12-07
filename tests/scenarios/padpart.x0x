@@ -1,0 +1,69 @@
+# The PAD (part 5): its pages TONE, CHORD, ENV, AIR; a held line plays it, RISE brings it up over its bars; its
+# knobs and their motion are saved with it.
+wait 300
+turn ALGO 4
+expect part 4
+# the factory's: the PAD's tag (T_SYN param 15), its knobs, deep in the reverb
+expect sound4.4.15 2
+expect sound4.4.0 52
+expect sound4.4.4 1
+expect sound4.4.8 127
+expect sound4.4.12 40
+expect sound4.4.13 0
+expect sound4.4.14 0
+expect sound2.4.1 70
+expect sound2.4.2 20
+# EDIT: CHORD, ENV, then AIR: KNOB 1 DRIFT, 2 NOISE, 3 RISE (Off 1 2 4 8 16 bars), nothing on 4
+tap EDIT
+tap EDIT
+tap EDIT
+turn K1 5
+expect sound4.4.12 >40
+turn K2 5
+expect sound4.4.13 >0
+turn K3 1
+expect sound4.4.14 1
+wait 1500
+shot pp_air.png
+listen
+wait 300
+where
+wait 600
+said PAD AIR
+# a held line: four notes, a bar each (ties), RISE 1 bar. Each bar starts near silence and comes up
+param 4 4 5 0
+param 4 4 9 20
+param 2 4 1 0
+param 2 4 2 0
+hold 4 48 51 53 55
+wait 300
+peakreset
+tap PLAY
+wait 120
+expect peak_db_max -45
+wait 1500
+expect peak_db_min -35
+tap PLAY
+wait 3000
+peakreset
+wait 300
+expect peak_db_max -80
+# RISE Off: all there at once
+param 4 4 14 0
+wait 100
+peakreset
+tap PLAY
+wait 120
+expect peak_db_min -35
+tap PLAY
+wait 3000
+# saved and read back, and a lane on NOISE with it
+param 4 4 13 64
+lane 4 4 13 0 100
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.4.13 64
+expect sound4.4.15 2
+expect lanes 1
