@@ -365,8 +365,8 @@ DSP_NOINLINE int fx_rm_commit_all(fx_room_t *rm)
     return heard;
 }
 
-/* Set each line's loop gain and damper for the decay times t_dc (at DC) and t_ny (at Nyquist), in
- * seconds, and the outputs' filter.
+/* Set in k each line's loop gain and damper for the decay times t_dc (at DC) and t_ny (at Nyquist), in
+ * seconds, and the outputs' filter (not k's out_gain).
  *
  * A line of length L has loop gain g = 10^(-3 L / t_dc), so every line decays at t_dc at DC. Its
  * damper (one-pole) then sets one more frequency. A reference line of the lines' mean length has its
@@ -378,7 +378,7 @@ DSP_NOINLINE int fx_rm_commit_all(fx_room_t *rm)
 #define FX_RM_LREF \
     ((float)(FX_RM_L0 + FX_RM_L1 + FX_RM_L2 + FX_RM_L3 + FX_RM_L4 + FX_RM_L5 + FX_RM_L6 + FX_RM_L7) / FX_RM_N)
 #define FX_RM_COS_M 0.9100351f                                         /* cos(2 pi 3000 / 44100) */
-static void fx_room_times(fx_room_t *rm, float t_dc, float t_ny)
+static void fx_room_times(fx_rm_coef_t *k, float t_dc, float t_ny)
 {
     /* the reference's damper, and its response at 3 kHz relative to DC, squared, as log2 */
     const float sref = FX_RM_LREF * (1.0f / DSP_SR);
@@ -394,33 +394,259 @@ static void fx_room_times(fx_room_t *rm, float t_dc, float t_ny)
          * the smaller root, in the form that stays exact as r -> 1 (no damping: a = 0) */
         const float r = fm_exp2f(lq2 * (float)fx_rm_len[j] * (1.0f / FX_RM_LREF));
         const float qa = 1.0f - r, qb = 1.0f - r * FX_RM_COS_M;
-        rm->a[j] = qa / (qb + fm_sqrtf(qb * qb - qa * qa));
-        rm->c[j] = g * 0.35355339f * (1.0f - rm->a[j]);              /* with the mix's 1/sqrt(8) */
+        k->a[j] = qa / (qb + fm_sqrtf(qb * qb - qa * qa));
+        k->c[j] = g * 0.35355339f * (1.0f - k->a[j]);                /* with the mix's 1/sqrt(8) */
         g_sum += g;
-        a_sum += rm->a[j];
+        a_sum += k->a[j];
     }
     /* The outputs are sums of the damped lines (fx_rm_net), so they carry the dampers and the loop
      * gain. Undo the lines' mean damper on them (y = s - tap_a s[-1]), and their mean loop gain and
      * the mix's 1/sqrt(8) (tap_k), so that they sound like the lines themselves (within a fraction of
      * a dB in every band). */
-    rm->tap_a = a_sum * 0.125f;
-    rm->tap_k = 22.627417f / (g_sum * (1.0f - rm->tap_a));          /* sqrt 8 / (mean g (1 - tap_a)) */
+    k->tap_a = a_sum * 0.125f;
+    k->tap_k = 22.627417f / (g_sum * (1.0f - k->tap_a));            /* sqrt 8 / (mean g (1 - tap_a)) */
 }
 
 /* Set ROOM's decay and output gain from RvDec and RvTone. The knobs map to the decay times t_dc and
  * t_ny, and to the output gain out_gain, by polynomials fitted to the decay as heard of the former
  * CLASSIC reverb (9W9's) and to its loudness over the knobs' range, so that settings carry over (the
  * design doc has the method). */
+static void fx_room_knob_times(const fxbus_t *f, float *t_dc, float *t_ny)
+{
+    const float x = (float)f->pots[FX_RV_DECAY] * (1.0f / 127.0f);
+    const float y = (float)f->pots[FX_RV_TONE] * (1.0f / 127.0f);
+    *t_dc = fm_expf(-1.7984f + x * (1.1228f + x * (-0.6857f + x * 2.1048f)) + 0.0597f * y);
+    *t_ny = fm_minf(*t_dc, fm_expf(-2.0520f - 0.6055f * x - 0.1850f * y + 1.2173f * x * y
+                                   + 0.2419f * y * y + 0.5170f * x * x));
+}
+
+/* Make k the coefficients ROOM runs on. */
+static void fx_rm_use(fx_room_t *rm, const fx_rm_coef_t *k)
+{
+    for (int j = 0; j < FX_RM_N; ++j) {
+        rm->c[j] = k->c[j];
+        rm->a[j] = k->a[j];
+    }
+    rm->tap_a = k->tap_a;
+    rm->tap_k = k->tap_k;
+    rm->out_gain = k->out_gain;
+}
+
 static void fx_room_coeffs(fxbus_t *f)
 {
     const float x = (float)f->pots[FX_RV_DECAY] * (1.0f / 127.0f);
     const float y = (float)f->pots[FX_RV_TONE] * (1.0f / 127.0f);
-    const float t_dc = fm_expf(-1.7984f + x * (1.1228f + x * (-0.6857f + x * 2.1048f)) + 0.0597f * y);
-    const float t_ny = fm_minf(t_dc, fm_expf(-2.0520f - 0.6055f * x - 0.1850f * y + 1.2173f * x * y
-                                             + 0.2419f * y * y + 0.5170f * x * x));
+    float t_dc, t_ny;
+    fx_room_knob_times(f, &t_dc, &t_ny);
     fx_room_t *const rm = fx_rm(f);
-    fx_room_times(rm, t_dc, t_ny);
-    rm->out_gain = 1.8963f + 0.3712f * x + 0.1889f * y;
+    fx_room_times(&rm->knob, t_dc, t_ny);
+    rm->knob.out_gain = 1.8963f + 0.3712f * x + 0.1889f * y;
+    if (rm->frz == FX_FRZ_OFF)           /* frozen or letting go: these wait for FREEZE's end */
+        fx_rm_use(rm, &rm->knob);
+}
+
+/* ---- FREEZE ----
+ * Held, ROOM's loop is lossless: no damping, and the mix (unitary with its 1/sqrt(8)) times a loop gain of
+ * 1, with the input muted. The coefficients ramp there block by block, and the input sample by sample,
+ * both over FX_FRZ_RAMP, so that engaging does not click. Letting go ramps them to a 1 s decay (the knobs'
+ * tone), holds that for FX_FRZ_FADE_S while the tail fades, then ramps back to the knobs'.
+ *
+ * The lines store 8-bit mantissas, and a lossless loop keeps every pass's rounding noise. Two things hold
+ * the tail while it is held (fx_rm_frz_block). The rounding error of each sample is taken off the next, so
+ * that the noise has no DC or low end to pile up (the outputs' de-emphasis would raise it 14 dB there). And
+ * an energy hold compares the energy written in each window (a longest line's time) with that of the first
+ * windows, and sets the loop gain a little under or over 1. */
+#ifndef FX_FRZ_RAMP_S
+#define FX_FRZ_RAMP_S 0.030f                /* (reverb_test builds a hard switch too, to check it hears one) */
+#endif
+#define FX_FRZ_FADE_T 1.0f                  /* the decay time (DC) while letting go */
+#define FX_FRZ_FADE_S 1.0f                  /* and how long it holds before the knobs' return */
+#define FX_FRZ_BACK_S 0.050f
+#define FX_FRZ_BLOCKS(s) ((int32_t)((s) * DSP_SR / (float)FX_RM_BLK) + 1)
+#define FX_FRZ_IN_STEP (1.0f / (FX_FRZ_RAMP_S * DSP_SR))
+#define FX_FRZ_WIN FX_RM_NB(FX_RM_LMAX)     /* blocks in a window of the energy hold */
+#define FX_FRZ_REF 8                        /* the windows whose mean the hold keeps */
+#define FX_FRZ_PULL 0.02f                   /* loop gain per relative error of a window's energy, */
+#define FX_FRZ_TRIM 0.001f                  /* and its most, either side of 1 */
+#ifndef FX_FRZ_SHAPE
+#define FX_FRZ_SHAPE 1.0f                   /* the rounding error taken off the next sample */
+#endif
+
+static void fx_rm_energy_reset(fx_room_t *rm)
+{
+    rm->e_sum = rm->e_ref = 0.0f;
+    rm->e_n = rm->e_windows = 0;
+    for (int j = 0; j < FX_RM_N; ++j)
+        rm->e_fb[j] = rm->e_de[j] = 0.0f;
+}
+
+void fxbus_freeze(fxbus_t *f, int on)
+{
+    fx_room_t *const rm = fx_rm(f);
+    const int held = rm->frz == FX_FRZ_IN || rm->frz == FX_FRZ_HOLD;
+    if (on && !held) {                              /* to lossless, from where the coefficients are */
+        for (int j = 0; j < FX_RM_N; ++j) {
+            rm->tgt.c[j] = 0.35355339f;
+            rm->tgt.a[j] = 0.0f;
+        }
+        rm->tgt.tap_a = 0.0f;
+        rm->tgt.tap_k = 2.8284271f;                 /* sqrt 8 (fx_room_times, g = 1, a = 0) */
+        rm->tgt.out_gain = rm->out_gain;
+        rm->frz = FX_FRZ_IN;
+        rm->frz_n = FX_FRZ_BLOCKS(FX_FRZ_RAMP_S);
+    } else if (!on && held) {
+        float t_dc, t_ny;
+        fx_room_knob_times(f, &t_dc, &t_ny);
+        fx_room_times(&rm->tgt, FX_FRZ_FADE_T, FX_FRZ_FADE_T * t_ny / t_dc);
+        rm->tgt.out_gain = rm->out_gain;
+        rm->frz = FX_FRZ_OUT;
+        rm->frz_n = FX_FRZ_BLOCKS(FX_FRZ_RAMP_S);
+    }
+}
+
+/* Move the coefficients 1/left of the way to k: a linear ramp, which also follows a k that moves. */
+static void fx_rm_toward(fx_room_t *rm, const fx_rm_coef_t *k, int32_t left)
+{
+    const float r = 1.0f / (float)left;
+    for (int j = 0; j < FX_RM_N; ++j) {
+        rm->c[j] += (k->c[j] - rm->c[j]) * r;
+        rm->a[j] += (k->a[j] - rm->a[j]) * r;
+    }
+    rm->tap_a += (k->tap_a - rm->tap_a) * r;
+    rm->tap_k += (k->tap_k - rm->tap_k) * r;
+    rm->out_gain += (k->out_gain - rm->out_gain) * r;
+}
+
+/* At the start of a block while FREEZE is not off: the phase's coefficients for it. */
+DSP_NOINLINE void fx_rm_frz_step(fx_room_t *rm)
+{
+    switch (rm->frz) {
+    case FX_FRZ_IN:
+        fx_rm_toward(rm, &rm->tgt, rm->frz_n);
+        if (--rm->frz_n == 0) {
+            fx_rm_use(rm, &rm->tgt);
+            fx_rm_energy_reset(rm);
+            rm->frz = FX_FRZ_HOLD;
+        }
+        break;
+    case FX_FRZ_OUT:
+        fx_rm_toward(rm, &rm->tgt, rm->frz_n);
+        if (--rm->frz_n == 0) {
+            rm->frz = FX_FRZ_FADE;
+            rm->frz_n = FX_FRZ_BLOCKS(FX_FRZ_FADE_S);
+        }
+        break;
+    case FX_FRZ_FADE:
+        if (--rm->frz_n == 0) {
+            rm->frz = FX_FRZ_BACK;
+            rm->frz_n = FX_FRZ_BLOCKS(FX_FRZ_BACK_S);
+        }
+        break;
+    case FX_FRZ_BACK:
+        fx_rm_toward(rm, &rm->knob, rm->frz_n);
+        if (--rm->frz_n == 0) {
+            fx_rm_use(rm, &rm->knob);       /* exactly: from here ROOM is as if never frozen */
+            rm->frz_in = 1.0f;
+            rm->frz = FX_FRZ_OFF;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* The lines are silent and nothing comes in: finish the ramps at once (there is nothing to click). */
+static void fx_rm_frz_idle(fx_room_t *rm)
+{
+    if (rm->frz == FX_FRZ_IN || rm->frz == FX_FRZ_HOLD) {
+        fx_rm_use(rm, &rm->tgt);
+        fx_rm_energy_reset(rm);
+        rm->frz = FX_FRZ_HOLD;
+        rm->frz_in = 0.0f;
+    } else {
+        fx_rm_use(rm, &rm->knob);
+        rm->frz = FX_FRZ_OFF;
+        rm->frz_in = 1.0f;
+    }
+}
+
+/* Ramp the network's input to silence while frozen, and back after. */
+DSP_NOINLINE void fx_rm_frz_input(fx_room_t *rm, float *xin, int m)
+{
+    const float d = rm->frz == FX_FRZ_IN || rm->frz == FX_FRZ_HOLD ? -FX_FRZ_IN_STEP : FX_FRZ_IN_STEP;
+    float g = rm->frz_in;
+    for (int t = 0; t < m; ++t) {
+        g = fm_minf(1.0f, fm_maxf(0.0f, g + d));
+        xin[t] *= g;
+    }
+    rm->frz_in = g;
+}
+
+/* One sample of fx_rm_frz_block: round v, less the last error, to the step of magic; add its energy to e, as
+ * the outputs hear it (de-emphasized, de the filter's state). */
+DSP_INLINE float fx_rm_frz_round(float v, float magic, float *err, float *de, float *e)
+{
+    const float w = v - FX_FRZ_SHAPE * *err;
+    const float y = (w + magic) - magic;    /* the nearest step (as fx_rm_commit's rounding) */
+    *err = y - w;
+    *de = y + FX_RM_EMPH * *de;
+    *e += *de * *de;
+    return y;
+}
+
+/* Held, before a block's commit: round each line's block here, each sample's error taken off the next, so
+ * that fx_rm_commit finds values it stores exactly; sum the block's energy; and once a window set the loop
+ * gain. The step is that of the block's peak with 2 steps of headroom (for the error taken off), so no value
+ * passes 127 of it, and whatever step the commit then takes (the same, or a finer one) holds them. The lines
+ * go four at a time, so that the four error loops don't wait on each other. */
+DSP_NOINLINE void fx_rm_frz_block(fx_room_t *rm)
+{
+    float e = 0.0f;
+    for (int j = 0; j < FX_RM_N; j += 4) {
+        float magic[4], err[4], de[4];
+        for (int i = 0; i < 4; ++i) {
+            const float *const v = rm->stage[j + i];
+            uint32_t peak = 0;
+            for (int k = 0; k < FX_RM_BLK; ++k) {
+                fm_bits_t c = { .f = v[k] };
+                c.u &= 0x7FFFFFFFu;
+                peak = c.u > peak ? c.u : peak;
+            }
+            fm_bits_t top = { .u = peak };
+            top.f = fm_maxf(top.f, FX_RM_TINY) * (128.0f / 126.0f);
+            const int32_t ex = (int32_t)((top.u + (1u << 16)) >> 23) - 126;
+            const fm_bits_t m = { .u = FX_MAGIC_BITS(ex + 16) };
+            magic[i] = m.f;
+            err[i] = rm->e_fb[j + i];
+            de[i] = rm->e_de[j + i];
+        }
+        float *const v0 = rm->stage[j], *const v1 = rm->stage[j + 1], *const v2 = rm->stage[j + 2],
+              *const v3 = rm->stage[j + 3];
+        for (int k = 0; k < FX_RM_BLK; ++k) {
+            v0[k] = fx_rm_frz_round(v0[k], magic[0], &err[0], &de[0], &e);
+            v1[k] = fx_rm_frz_round(v1[k], magic[1], &err[1], &de[1], &e);
+            v2[k] = fx_rm_frz_round(v2[k], magic[2], &err[2], &de[2], &e);
+            v3[k] = fx_rm_frz_round(v3[k], magic[3], &err[3], &de[3], &e);
+        }
+        for (int i = 0; i < 4; ++i) {
+            rm->e_fb[j + i] = err[i];
+            rm->e_de[j + i] = de[i];
+        }
+    }
+    rm->e_sum += e;
+    if (++rm->e_n < FX_FRZ_WIN)
+        return;
+    if (rm->e_windows < FX_FRZ_REF) {
+        rm->e_ref += rm->e_sum * (1.0f / FX_FRZ_REF);
+        rm->e_windows++;
+    } else if (rm->e_ref > 0.0f) {
+        const float d = FX_FRZ_PULL * (rm->e_ref - rm->e_sum) / rm->e_ref;
+        const float g = 1.0f + fm_minf(FX_FRZ_TRIM, fm_maxf(-FX_FRZ_TRIM, d));
+        for (int j = 0; j < FX_RM_N; ++j)
+            rm->c[j] = 0.35355339f * g;
+    }
+    rm->e_sum = 0.0f;
+    rm->e_n = 0;
 }
 
 /* Set ROOM's state as at power-on, in a cleared struct: lay out the rings, and start each line's read
@@ -438,6 +664,8 @@ static void fx_room_reset(fxbus_t *f)
     }
     rm->pos = 0;
     rm->quiet = FX_RM_QUIET;
+    rm->frz = FX_FRZ_OFF;
+    rm->frz_in = 1.0f;
 }
 
 /* Run the dampers of lines j .. j + 3 over samples [pos, pos + m) of the block, then the first two
@@ -562,18 +790,26 @@ static void fx_room(fxbus_t *f, const float *in, float *out, float *out_r, int n
         int any = 0;
         for (int i = 0; i < n; ++i)
             any |= in[i] != 0.0f;
-        if (!any)
-            return;                         /* silent in, silent lines: 0 out */
+        if (!any) {                         /* silent in, silent lines: 0 out */
+            if (DSP_UNLIKELY(rm->frz))
+                fx_rm_frz_idle(rm);
+            return;
+        }
     }
-    const float lvl = f->rv_level * rm->out_gain * 0.35355339f * rm->tap_k;   /* 1/sqrt(8): the taps' sum */
+    float lvl = f->rv_level * rm->out_gain * 0.35355339f * rm->tap_k;         /* 1/sqrt(8): the taps' sum */
     int32_t pos = rm->pos, quiet = rm->quiet;
 
     for (int i0 = 0; i0 < n;) {
         const int m = n - i0 < FX_RM_BLK - pos ? n - i0 : FX_RM_BLK - pos;
         float xin[FX_RM_BLK];
 
-        if (pos == 0)
+        if (pos == 0) {
+            if (DSP_UNLIKELY(rm->frz)) {    /* FREEZE: this block's coefficients */
+                fx_rm_frz_step(rm);
+                lvl = f->rv_level * rm->out_gain * 0.35355339f * rm->tap_k;
+            }
             fx_rm_fetch_all(rm);
+        }
 
         /* High-pass the input into xin, in the diffusers' units (dsp_biquad_tick, with its state held
          * in registers). */
@@ -614,6 +850,9 @@ static void fx_room(fxbus_t *f, const float *in, float *out, float *out_r, int n
             rm->dif_pos[2] = (int16_t)(p2 - d2); rm->dif_pos[3] = (int16_t)(p3 - d3);
         }
 
+        if (DSP_UNLIKELY(rm->frz))
+            fx_rm_frz_input(rm, xin, m);
+
         if (pos == 0 && m == FX_RM_BLK)
             fx_rm_net_blk(rm, xin, out + i0, out_r + i0, lvl);
         else
@@ -623,6 +862,8 @@ static void fx_room(fxbus_t *f, const float *in, float *out, float *out_r, int n
 
         if (pos == FX_RM_BLK) {
             pos = 0;
+            if (DSP_UNLIKELY(rm->frz == FX_FRZ_HOLD))
+                fx_rm_frz_block(rm);
             quiet = fx_rm_commit_all(rm) ? 0 : quiet + 1;   /* (the input is in the blocks: fx_rm_net) */
             if (quiet == FX_RM_QUIET) {     /* idle from here: clear the dampers, taps, emphasis, diffusers */
                 for (int j = 0; j < FX_RM_N; ++j)

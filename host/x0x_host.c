@@ -781,7 +781,11 @@ static int expect(const char *what, const char *val)
     else if (!strncmp(what, "linechg", 7)) {       /* linechgB: 303 B's steps differ from snapline B */
         int b = atoi(what + 7) % NPARTS;
         got = memcmp(cur_pat()->part[b].step, line_snap[b].step, sizeof line_snap[b].step) != 0;
-    } else if (!strcmp(what, "guard"))               /* the overload guard: 1 engaged */
+    } else if (!strcmp(what, "freeze"))              /* the reverb's FREEZE: 1 held */
+        got = engine_freeze_on();
+    else if (!strcmp(what, "kbdheld"))              /* 1: the keyboard holds a note on the part shown */
+        got = kbd_held_note[bidx()] != 0;
+    else if (!strcmp(what, "guard"))               /* the overload guard: 1 engaged */
         got = engine_guard_active();
     else if (!strcmp(what, "guardcount"))
         got = (int)eng_guard_count;

@@ -72,6 +72,7 @@ typedef struct {
     uint32_t down_t[NB];               /* when each button went down */
     uint32_t turn_t;                   /* the last encoder turn */
     uint8_t song_sel;                  /* the SONG screen's bar */
+    uint8_t frz_key;                   /* the key that turned FREEZE on and is still down + 1, 0 none */
 } ui_t;
 static ui_t ui;
 static uint8_t any_button;             /* a button has been pressed since power-on (the footer's first line) */
@@ -164,12 +165,16 @@ static char *put_hex(char *b, uint32_t v, int digits)
     return b;
 }
 
-static void say_as(const char *a, const char *b, uint32_t flags)
+static void show(const char *a, const char *b)     /* the header's message, on the screen only */
 {
     char *q = put_s(ui.msg, a);
     if (b)
         put_s(q, b);
     ui.msg_until = plat_ms() + 1300u;
+}
+static void say_as(const char *a, const char *b, uint32_t flags)
+{
+    show(a, b);
     ann_say(a, b, flags);                         /* and to a screen reader (announce.c) */
 }
 static void say(const char *a, const char *b) { say_as(a, b, ANN_NOW); }
@@ -189,6 +194,7 @@ static void cc_out_pref(pref_t r);
 static void cc_in_drain(void);
 static void cc_snapshot(void);
 static void cc_snap_tick(void);
+static void freeze_set(int on, int by_cc);   /* the reverb's FREEZE (the keys', below) */
 
 static const char *const RATE_N[] = {"1/16", "1/16T", "1/32", "1/8T"};
 static const char *const DIR_N[] = {"FWD", "REV", "PING", "RND"};
@@ -1051,7 +1057,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
     case B_GLO: L("SETTINGS, SAVE, CLEAR,"); L("FACTORY RESET, PERFORMANCE"); L("AGAIN: CLOSE"); break;
     case B_HOME:
         L("THE PATTERN: ALL PARTS"); L("AGAIN: THE SONG   + SELECT: TEMPO"); L("+ WHITE KEY: PATTERN   + SEQ: TAP");
-        L("+ REC: UNDO   + PLAY: REDO"); L("LIST: BACK   QUESTION: NO");
+        L("+ REC: UNDO   + PLAY: REDO"); L("LIST: BACK   QUESTION: NO"); L("+ BLACK KEY 6: FREEZE REVERB");
         break;
     case B_SAVE: {                                   /* the pattern a copy takes */
         static char cp[40], cl[32];
@@ -1337,6 +1343,7 @@ static void perf_test_start(void)
     int p;
     if (perf.test >= 0 && perf.phase != 4)
         return;
+    freeze_set(0, 0);                                 /* the test measures the reverb running */
     perf.pat = seq.pat;
     for (p = 0; p < NTRACKS; p++)
         perf.ppat[p] = seq.ppat[p];
@@ -1514,6 +1521,7 @@ static void run_action(int act, int arg)
         say("SONG CLEARED", 0);
         break;
     case ACT_RESET:
+        engine_freeze(0);
         project_defaults();
         engine_apply_sound(&proj.sound);
         palette_set(proj.set.palette);
@@ -2071,11 +2079,46 @@ static void mute_part(int p)                         /* a whole part on / off (H
     }
     say(part_muted(p) ? "MUTED " : "UNMUTED ", PART_N[p]);
 }
+/* FREEZE (the reverb's tail held): HOME's black key 6, HOME + it on any screen, or CC 85 on MIX MIDI CH.
+ * A tap turns it over, on the press, so that letting go lands on the beat; turned on and held FRZ_HOLD or
+ * longer, it is let go with the key. Not saved. */
+#define FRZ_BLACK 5
+#define FRZ_HOLD 400u
+static void freeze_set(int on, int by_cc)
+{
+    if (!on)
+        ui.frz_key = 0;
+    if (on == engine_freeze_on())
+        return;
+    engine_freeze(on);
+    (by_cc ? show : say)(on ? "FREEZE ON" : "FREEZE OFF", 0);   /* what a CC changes is not said (midicc.c) */
+}
 static void key_event(int k, int down)
 {
     key_tap_ms = plat_key_tap_ms(k);
     int w = KEY_WHITE[k], bl = KEY_BLACK[k], wp = w >= 0 ? ui.pbank * 16 + w : -1;   /* wp: a white key's pattern */
-    if (ui.overlay == O_ASK || ui.view == V_PERF || perf_testing())
+    if (!down && kbd_held_note[bidx()])                /* a note the key plays ends with it, whatever the screen */
+        bass_kbd(k, 0);                                /* or HOME make of the release */
+    if (!down && ui.frz_key == k + 1) {                /* FREEZE's key let go, on whatever screen is up now */
+        ui.frz_key = 0;
+        if (key_tap_ms >= FRZ_HOLD)                   /* (the scan's time: a late frame does not make a tap a hold) */
+            freeze_set(0, 0);
+        return;
+    }
+    if (ui.overlay == O_ASK || perf_testing())
+        return;
+    if (down && bl == FRZ_BLACK && (ui.view == V_HOME || (ui.btn & (1u << B_HOME)))) {
+        if (ui.btn & (1u << B_HOME))
+            ui.btn_used |= 1u << B_HOME;
+        if (!engine_freeze_on()) {
+            freeze_set(1, 0);
+            ui.frz_key = (uint8_t)(k + 1);
+        } else {
+            freeze_set(0, 0);
+        }
+        return;
+    }
+    if (ui.view == V_PERF)
         return;
     if (down && w >= 0 && (ui.btn & (1u << B_SAVE))) {     /* SAVE held + white key: paste the pattern here */
         ui.btn_used |= 1u << B_SAVE;
@@ -3918,6 +3961,12 @@ static void leds(void)
                 else
                     k |= 1u << BLACK_KEY[i];
             }
+            if (ui.view == V_HOME) {                  /* FREEZE: bright while held */
+                if (engine_freeze_on())
+                    k |= 1u << BLACK_KEY[FRZ_BLACK];
+                else
+                    d |= 1u << BLACK_KEY[FRZ_BLACK];
+            }
         } else if (ui.view == V_MIX && cur_page() == 0) {
             for (i = 0; i < NPARTS; i++) {            /* the knobs' part bright (blinking: muted), the */
                 int mu = part_muted((int)i);          /* other dim, muted dark */
@@ -4478,6 +4527,7 @@ void app_restored(void)
 {
     project_flash_changed();
     project_load();                              /* (as at power-on) */
+    engine_freeze(0);
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     project_apply_io();

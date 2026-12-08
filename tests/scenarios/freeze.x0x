@@ -1,0 +1,174 @@
+# The reverb's FREEZE (fm1-x0x#15): HOME's black key 6, HOME + it on any screen, and CC 85 on MIX MIDI CH.
+# A tap turns it over; turned on and held 0.4 s or more, it is let go with the key. It is not saved.
+# (the guard sees what "load" says, not this machine's timing)
+load 0
+wait 300
+expect freeze 0
+tap HOME
+expect view 0
+# a tap latches, a second one lets go; the parts' mutes are untouched
+tapkey b5
+expect freeze 1
+tapkey b5
+expect freeze 0
+expect mute 0
+# held: on while the key is down, let go with it
+key b5 down
+wait 100
+expect freeze 1
+wait 500
+expect freeze 1
+key b5 up
+wait 30
+expect freeze 0
+# a short tap whose release the UI sees late is still a tap
+slowtap b5
+expect freeze 1
+# pressed while on: off at once, and holding it changes nothing
+key b5 down
+wait 30
+expect freeze 0
+wait 500
+key b5 up
+wait 30
+expect freeze 0
+# HOME + black key 6 from the FX screen (3); letting go of HOME does not leave it
+tap FX
+expect view 3
+press HOME
+tapkey b5
+expect freeze 1
+release HOME
+expect view 3
+# black key 6 alone there does nothing
+tapkey b5
+expect freeze 1
+# from MIX (4): HOME + black 1-5 still mute, HOME + black 6 is FREEZE
+tap LFO
+expect view 4
+press HOME
+tapkey b1
+expect mute 2
+tapkey b1
+tapkey b5
+release HOME
+expect mute 0
+expect freeze 0
+expect view 4
+# recording, HOME held: the key is FREEZE's, no note is written
+tap EDIT
+tap REC
+expect rec 1
+press HOME
+tapkey b5
+release HOME
+expect freeze 1
+tap REC
+press HOME
+tapkey b5
+release HOME
+expect freeze 0
+# a note held on black key 6 ends with the key, though HOME is down or the HOME screen up by then
+tap EDIT
+tap REC
+key b5 down
+wait 50
+expect kbdheld 1
+press HOME
+key b5 up
+wait 30
+expect kbdheld 0
+expect freeze 0
+release HOME
+tap EDIT
+key b5 down
+wait 50
+expect kbdheld 1
+tap HOME
+expect view 0
+key b5 up
+wait 30
+expect kbdheld 0
+expect freeze 0
+tap REC
+# a screen reader is told what the key does, and nothing of what a CC does
+listen
+wait 300
+tapkey b5
+said FREEZE ON
+midi B0 55 00
+wait 100
+expect freeze 0
+said_none
+# CC 85 on MIX MIDI CH (1): 64 or more on, less off; no knob motion, nothing to save, nothing sent
+tap SAVE
+wait 100
+expect dirty 0
+midiclear
+midi B0 55 7F
+wait 30
+expect freeze 1
+midi B0 55 3F
+wait 30
+expect freeze 0
+midi B0 55 40
+wait 30
+expect freeze 1
+expect dirty 0
+expect lanes 0
+expect ccouts 0
+# on a part's channel it does nothing
+midi B1 55 00
+wait 30
+expect freeze 1
+# frozen, every part playing, and an overload: the guard engages as ever and FREEZE stays; HOME shows key 6 lit
+tap HOME
+fillgen 7
+tap PLAY
+wait 1000
+load 99
+wait 200
+expect guard 1
+expect freeze 1
+load 0
+wait 3500
+expect guard 0
+expect freeze 1
+leds
+shot f01_home_frozen.png
+# the PERF screen while frozen (the FX stage's share is the frozen reverb's)
+tap GLO
+turn SELECT 21
+tap SEL
+expect view 7
+wait 2500
+expect freeze 1
+shot f02_perf_frozen.png
+tap PLAY
+# PERF TEST lets go of it
+tap SEL
+turn SELECT 1
+tap SEL
+wait 300
+expect perftest 0
+expect freeze 0
+tap HOME
+wait 300
+# not saved: gone after a reboot
+tap HOME
+midi B0 55 7F
+wait 30
+expect freeze 1
+tap SAVE
+wait 200
+reboot
+wait 300
+expect freeze 0
+# the help card still fits with its line
+expect helpfits 1
+tap HOME
+press HOME
+wait 1200
+expect help 7
+shot f03_help.png
+release HOME

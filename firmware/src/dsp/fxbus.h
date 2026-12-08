@@ -9,6 +9,7 @@
  *    lines are kept block-float: 8-bit mantissas sharing an exponent per 16 samples
  *    (headroom without clipping, precision that follows the tail down). It replaced 9W9's
  *    combs and allpasses; its knobs were fitted to their decay, so settings carry over.
+ *    FREEZE (X0X, fxbus_freeze) holds the tail: the loop lossless, the input muted.
  *  - Delay: a note division of the tempo, slewed so time changes warp instead of
  *    clicking, feedback through a darkening one-pole, 12-bit write, HPF on the
  *    send. TYPE = DIGI is 9W9's delay exactly. TYPE = TAPE (an X0X addition, for
@@ -59,6 +60,12 @@
 #define FX_RM_G2 0.65f
 #define FX_RM_G3 0.65f
 #define FX_RM_DIF_TOTAL (FX_RM_D0 + FX_RM_D1 + FX_RM_D2 + FX_RM_D3)
+/* What the knobs (or FREEZE) set: each line's damper (c, a, below), the outputs' filter and the output gain. */
+typedef struct {
+    float c[FX_RM_N], a[FX_RM_N], tap_a, tap_k, out_gain;
+} fx_rm_coef_t;
+/* FREEZE's phases (fxbus.c, fx_rm_frz_step). OFF: ROOM runs from the knobs' coefficients, the freeze costs nothing */
+enum { FX_FRZ_OFF, FX_FRZ_IN, FX_FRZ_HOLD, FX_FRZ_OUT, FX_FRZ_FADE, FX_FRZ_BACK };
 /* Silent blocks in a row after which every ring holds only silence: ROOM is idle. */
 #define FX_RM_QUIET (FX_RM_NB(FX_RM_LMAX) + 2)
 typedef struct {
@@ -90,6 +97,17 @@ typedef struct {
     /* the lines' blocks: exponents, and 16 mantissas each */
     int8_t exp[FX_RM_BLOCKS];
     int8_t man[FX_RM_BLOCKS * FX_RM_BLK];
+    /* FREEZE: the knobs' coefficients (the live ones above follow them while it is off), where the live
+     * ones are ramping to, the phase and the blocks left in it, the input's gain (1: not muted), and the
+     * energy hold (fx_rm_frz_block) */
+    fx_rm_coef_t knob, tgt;
+    uint8_t frz;
+    int32_t frz_n;
+    float frz_in;
+    float e_sum, e_ref;
+    int32_t e_n, e_windows;
+    float e_fb[FX_RM_N], e_de[FX_RM_N];   /* held (fx_rm_frz_block): each line's last rounding error, and
+                                           * its de-emphasis, whose energy the hold keeps */
 } fx_room_t;
 _Static_assert(FX_RM_BLOCKS <= 65535, "ROOM's rings: their blocks are numbered in uint16_t");
 _Static_assert(FX_RM_D0 <= 32767 && FX_RM_D1 <= 32767 && FX_RM_D2 <= 32767 && FX_RM_D3 <= 32767,
@@ -130,6 +148,8 @@ typedef struct fxbus fxbus_t;
 
 void fxbus_init(fxbus_t *f, int16_t *dly_buf, int dly_len);
 void fxbus_set_bpm(fxbus_t *f, float bpm);
+/* X0X: FREEZE the reverb's tail (on), or let it go (about 1 s of fade). Not a parameter: not saved */
+void fxbus_freeze(fxbus_t *f, int on);
 void fxbus_process(fxbus_t *f, const float *dry, const float *rev, const float *dly, float *out, int n);
 /* X0X stereo: dry in L / R, the sends mono; with everything centred and no reverb, out_l and out_r
  * are fxbus_process's out exactly */

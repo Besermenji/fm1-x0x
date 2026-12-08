@@ -54,6 +54,10 @@ void engine_motion_reset(void);                             /* lanes replaced (u
 void engine_load(uint32_t pct, uint32_t frames);           /* ISR, after engine_render */
 void engine_guard_enable(int on);                           /* off: full quality always (the PERF test) */
 int engine_guard_active(void);
+/* the reverb's FREEZE (fxbus.h): a performance control, not saved. The main loop's; engine_freeze_on says
+ * what was last asked for */
+void engine_freeze(int on);
+int engine_freeze_on(void);
 float engine_fx_dl_wb(void);                                /* ping-pong: an echo's share on the other side */
 int engine_fx_dl_ping(void);                                /* ping-pong on (PING WIDTH above 0) */
 extern volatile uint32_t eng_guard_count;                   /* times it engaged (PERF screen) */

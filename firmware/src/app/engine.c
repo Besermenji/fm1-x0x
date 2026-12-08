@@ -139,6 +139,12 @@ static void cq_put(uint32_t type, uint32_t a, uint32_t b, uint32_t c)
     cq_w = w + 1;
 }
 
+/* FREEZE: a flag, not a command, so that a full queue cannot lose it and leave the keys and the sound apart */
+static volatile uint8_t frz_req;        /* as last asked for (the main loop's) */
+static uint8_t frz_done;                /* as the reverb was last told (the audio's) */
+void engine_freeze(int on) { frz_req = (uint8_t)(on != 0); }
+int engine_freeze_on(void) { return frz_req; }
+
 /* ------------------------------------------------------------ params --- */
 /* Return fxbus.h's parameter at T_FX's voice v, index i (engine.h), or -1 if there is none. */
 static int fx_param_at(int v, int i)
@@ -780,6 +786,10 @@ static void drain(void)
             voice_off((int)a);
     }
     cq_r = r;
+    if (frz_req != frz_done) {                          /* (after the pots: a release fades to their tone) */
+        frz_done = frz_req;
+        fxbus_freeze(&fx, frz_done);
+    }
     while (guard-- && plat_midi_in(&pkt))
         midi_in(pkt);
 }
@@ -1000,6 +1010,7 @@ void engine_init(pattern_t *patterns, song_t *song, lane_t *lanes, const sound_t
     stab_init_pad(&pad);
     sub_init(&subv);
     fxbus_init(&fx, dly_buf, DLY_LEN);
+    frz_req = frz_done = 0;
     master_init(&mst);
     seq_init(&seq, patterns);
     pc_pats = patterns;
