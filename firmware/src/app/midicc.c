@@ -19,12 +19,17 @@ static void cc_quiet(void)                     /* what a CC changed is not said:
     }
 }
 
+#define CC_FREEZE 85                            /* MIX MIDI CH: 64 or more FREEZE on, less off */
 static void cc_in(uint32_t pkt)
 {
     int ch = (int)(pkt >> 8 & 15u), cc = (int)(pkt >> 16 & 0x7Fu), val = (int)(pkt >> 24 & 0x7Fu);
     int role, t, v, i, k, nv;
     if ((pkt >> 8 & 0xF0u) != 0xB0u || engine_cc_echo(pkt) || perf_testing())
         return;                                 /* (the PERF test owns the sound) */
+    if (cc == CC_FREEZE && ch == engine_cc_chan(CC_ROLE_MIX)) {   /* not a pot: no motion, undo or CC OUT */
+        freeze_set(val >= 64, 1);
+        return;
+    }
     for (role = 0; role <= CC_ROLE_MIX; role++) {
         pref_t r;
         const x0x_param_t *d;

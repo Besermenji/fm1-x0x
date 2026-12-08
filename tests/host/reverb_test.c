@@ -24,7 +24,9 @@
  *  - RvLvl 0 is silent;
  *  - a full-scale send at the longest decay stays finite;
  *  - turning RvDec or RvTone while ROOM plays sets the coefficients of a fresh ROOM;
- *  - mono is the stereo left.
+ *  - mono is the stereo left;
+ *  - FREEZE: held for minutes the tail neither grows, dies away nor gains DC; on and off without a
+ *    click; let go it fades in about 1 s; the send and the knobs wait while held.
  * Last, it prints the host time per sample (information only).
  *
  * The sends and the test blocks are pseudo-random from a fixed seed for each check, so every run is
@@ -536,6 +538,253 @@ static void test_mono(void)
     check(same, "mono: the stereo left, bit for bit");
 }
 
+/* ---- FREEZE (fxbus_freeze) ---- */
+
+/* Run f over samples [t0, t0 + n) of the send in x (0: silence), a block at a time, the outputs into l
+ * and r (0: dropped). */
+static void run(fxbus_t *f, const float *x, int n, float *l, float *r)
+{
+    float ol[N], orr[N];
+    for (int t = 0; t < n; t += N) {
+        const int m = n - t < N ? n - t : N;
+        fxbus_process_st(f, zero, zero, x ? x + t : zero, zero, ol, orr, m);
+        if (l)
+            memcpy(l + t, ol, m * sizeof *l);
+        if (r)
+            memcpy(r + t, orr, m * sizeof *r);
+    }
+}
+
+/* Set f up and play it 2 s of noise at a send's level (RMS about 0.3), so that ROOM is full. */
+static void fill_room(fxbus_t *f, int16_t *dl, int dec, int tone)
+{
+    float x[N];
+    setup(f, dl, dec, tone);
+    for (int t = 0; t < 2 * FS; t += N) {
+        for (int i = 0; i < N; i++)
+            x[i] = 0.52f * rnd();
+        run(f, x, N, 0, 0);
+    }
+}
+
+static double rms_db(const float *x, int n)
+{
+    double e = 0;
+    for (int i = 0; i < n; i++)
+        e += (double)x[i] * x[i];
+    return 10 * log10(e / n + 1e-30);
+}
+
+#define HOLD_MIN 5
+#define HWIN (10 * FS)                                      /* the long hold's windows: 10 s */
+
+/* Hold FREEZE for HOLD_MIN minutes. In each 10 s window, each side's level must stay within 0.5 dB of the
+ * first window's (the tail neither grows nor dies away), and its mean (DC) no more than 3 dB over the first
+ * window's, 45 dB or more under the level: what the tail held when it froze stays, nothing builds up. Print the level in bands in the first and the last minute: how much the lines' rounding
+ * noise has moved the tail's colour (information). */
+static void test_freeze_hold(int dec, int tone)
+{
+    static float l[HWIN], r[HWIN];
+    static const double FC[] = {60, 125, 250, 500, 1000, 2000, 4000, 8000, 12000};
+    enum { NFC = sizeof FC / sizeof FC[0] };
+    double first[2] = {0, 0}, drift = 0, dc = -300, dc0[2] = {0, 0}, grow = -300, band[2][NFC] = {{0}};
+    bp_t bp[NFC];
+    char what[200];
+    rs = 11u;
+    fill_room(&F, dl1, dec, tone);
+    fxbus_freeze(&F, 1);
+    run(&F, 0, FS / 2, 0, 0);
+    for (int k = 0; k < NFC; k++)
+        bp_set(&bp[k], FC[k], 4.3);
+    for (int w = 0; w < HOLD_MIN * 6; w++) {
+        run(&F, 0, HWIN, l, r);
+        for (int ch = 0; ch < 2; ch++) {
+            const float *x = ch ? r : l;
+            const double db = rms_db(x, HWIN);
+            double mean = 0;
+            for (int i = 0; i < HWIN; i++)
+                mean += x[i];
+            mean /= HWIN;
+            const double m = 20 * log10(fabs(mean) + 1e-30) - db;
+            dc = fmax(dc, m);
+            if (!w) {
+                first[ch] = db;
+                dc0[ch] = m;
+            }
+            grow = fmax(grow, m - dc0[ch]);
+            drift = fabs(db - first[ch]) > fabs(drift) ? db - first[ch] : drift;
+        }
+        if (w == 0 || w == HOLD_MIN * 6 - 1)
+            for (int k = 0; k < NFC; k++) {
+                for (int i = 0; i < HWIN; i++) {
+                    const double y = bp_tick(&bp[k], l[i]);
+                    band[w != 0][k] += y * y / HWIN;
+                }
+            }
+    }
+    snprintf(what, sizeof what, "FREEZE held %d min (Decay %d): level %.1f dB, drifts at most %+.2f dB (within 0.5)",
+             HOLD_MIN, dec, first[0], drift);
+    check(fabs(drift) <= 0.5, what);
+    snprintf(what, sizeof what, "  no DC builds up: at most %+.1f dB over the first window's (under 3), %.0f dB under the level",
+             grow, -dc);
+    check(grow <= 3.0 && dc <= -45.0, what);
+    printf("       bands, first and last 10 s:");
+    for (int k = 0; k < NFC; k++)
+        printf(" %g %.0f/%.0f", FC[k], 10 * log10(band[0][k] + 1e-30), 10 * log10(band[1][k] + 1e-30));
+    printf("\n");
+}
+
+/* The energy above 8 kHz (three high-passes) of x[0 .. n), in 2 ms windows, into db. */
+#define CW (FS / 500)
+static void hf_windows(const float *x, int n, double *db)
+{
+    double z[3] = {0}, p[3] = {0}, e = 0;
+    const double a = exp(-2 * M_PI * 8000.0 / FS);
+    for (int i = 0; i < n; i++) {
+        double v = x[i];
+        for (int k = 0; k < 3; k++) {                       /* y = a (y + v - v[-1]) */
+            z[k] = a * (z[k] + v - p[k]);
+            p[k] = v;
+            v = z[k];
+        }
+        e += v * v;
+        if (i % CW == CW - 1) {
+            db[i / CW] = 10 * log10(e / CW + 1e-30);
+            e = 0;
+        }
+    }
+}
+
+/* Engage FREEZE, hold it and let go, then engage again in each phase of letting go (the ramp out, the
+ * fade, the ramp back to the knobs), under a steady two-note send, which holds no highs of its own: a click shows as a jump of the energy
+ * above 8 kHz. In 2 ms windows, none from each change to 100 ms after it may be more than 15 dB over the
+ * loudest window of the 0.5 s before it, and no step from one sample to the next may be 3 times the largest
+ * of the steady sound's (the held chord beats, so is at times louder than the steady one). Built with the
+ * ramps taken out (FX_FRZ_RAMP_S of one sample), the highs jump 31 dB and a step is 10 times. */
+static void test_freeze_clicks(void)
+{
+    enum { T = 6 * FS };
+    static float x[T], l[T], r[T];
+    static double db[T / CW];
+    /* on, off, on, ... (s), and the phase ROOM is in at each. A release's ramp out takes 30 ms, its fade 1 s
+     * and its ramp back 50 ms */
+    static const double AT[] = {1.0, 2.0, 2.5, 3.0, 3.01, 3.5, 4.555, 5.2};
+    static const int IN[] = {FX_FRZ_OFF, FX_FRZ_HOLD, FX_FRZ_FADE, FX_FRZ_HOLD,
+                             FX_FRZ_OUT, FX_FRZ_HOLD, FX_FRZ_BACK, FX_FRZ_HOLD};
+    enum { NAT = sizeof AT / sizeof AT[0] };
+    char what[200];
+    int phases = 1;
+    for (int i = 0; i < T; i++)
+        x[i] = (float)(0.3 * sin(2 * M_PI * 220.0 * i / FS) + 0.2 * sin(2 * M_PI * 331.0 * i / FS));
+    setup(&F, dl1, 100, 70);
+    int t = 0;
+    for (int k = 0; k <= NAT; k++) {
+        const int to = k < NAT ? (int)(AT[k] * FS) : T;
+        run(&F, x + t, to - t, l + t, r + t);
+        t = to;
+        if (k < NAT) {
+            phases &= F.room.frz == IN[k];
+            fxbus_freeze(&F, !(k & 1));
+        }
+    }
+    check(phases, "FREEZE engaged from off, and again from the ramp out, the fade and the ramp back");
+    for (int ch = 0; ch < 2; ch++) {
+        const float *y = ch ? r : l;
+        double step = 0, worst_step = 0, worst = -300;
+        for (int i = FS / 2; i < FS; i++)
+            step = fmax(step, fabs(y[i] - y[i - 1]));
+        for (int i = FS; i < T; i++)
+            worst_step = fmax(worst_step, fabs(y[i] - y[i - 1]));
+        hf_windows(y, T, db);
+        for (int k = 0; k < NAT; k++) {
+            const int w = (int)(AT[k] * FS) / CW;
+            double before = -300, after = -300;
+            for (int i = w - 250; i < w; i++)
+                before = fmax(before, db[i]);
+            for (int i = w; i < w + 50; i++)
+                after = fmax(after, db[i]);
+            worst = fmax(worst, after - before);
+        }
+        snprintf(what, sizeof what, "FREEZE on and off, %c: highs rise at most %+.1f dB (under 15), steps %.2f x the steady (under 3)",
+                 ch ? 'R' : 'L', worst, worst_step / step);
+        check(worst < 15.0 && worst_step < 3.0 * step, what);
+    }
+}
+
+/* Let go of a held tail with nothing coming in: it must fall 60 dB in 0.8 to 1.3 s. While held, what comes
+ * in must not be heard at all, and RvDec and RvTone must wait for the release: two ROOMs, one with a send
+ * and its knobs turned while held, put out the same samples. After the release the coefficients are
+ * those of a ROOM set to the new knobs. */
+static void test_freeze_release(void)
+{
+    static float x[FS], l[2][FS], r[2][FS];
+    char what[200];
+    rs = 21u;
+    fill_room(&F, dl1, 73, 57);
+    rs = 21u;
+    fill_room(&G, dl2, 73, 57);
+    fxbus_freeze(&F, 1);
+    fxbus_freeze(&G, 1);
+    run(&F, 0, FS / 2, 0, 0);
+    run(&G, 0, FS / 2, 0, 0);
+    fxbus_set(&F, FX_RV_DECAY, 127);
+    fxbus_set(&F, FX_RV_TONE, 10);
+    for (int i = 0; i < FS; i++)
+        x[i] = 0.8f * rnd();
+    run(&F, x, FS, l[0], r[0]);
+    run(&G, 0, FS, l[1], r[1]);
+    check(!memcmp(l[0], l[1], sizeof l[0]) && !memcmp(r[0], r[1], sizeof r[0]),
+          "FREEZE held: the send is not heard, and RvDec and RvTone wait");
+
+    const double held = rms_db(l[1], FS);
+    int t60 = -1;
+    fxbus_freeze(&G, 0);
+    run(&G, 0, FS, l[1], r[1]);
+    for (int i = 0; i + FS / 50 <= FS && t60 < 0; i += FS / 100)
+        if (rms_db(l[1] + i, FS / 50) < held - 60)
+            t60 = i;
+    run(&G, 0, FS, l[0], r[0]);
+    if (t60 < 0)
+        for (int i = 0; i + FS / 50 <= FS && t60 < 0; i += FS / 100)
+            if (rms_db(l[0] + i, FS / 50) < held - 60)
+                t60 = FS + i;
+    snprintf(what, sizeof what, "FREEZE let go: down 60 dB after %.2f s (0.8 to 1.3)", (double)t60 / FS);
+    check(t60 >= 0.8 * FS && t60 <= 1.3 * FS, what);
+
+    fxbus_freeze(&F, 0);
+    run(&F, 0, 2 * FS, 0, 0);
+    setup(&G, dl2, 127, 10);
+    const fx_room_t *a = &F.room, *g = &G.room;
+    check(a->frz == FX_FRZ_OFF && !memcmp(a->a, g->a, sizeof a->a) && !memcmp(a->c, g->c, sizeof a->c) &&
+              a->tap_a == g->tap_a && a->tap_k == g->tap_k && a->out_gain == g->out_gain,
+          "FREEZE ended: the coefficients are the knobs' again, bit for bit");
+}
+
+/* Freeze a silent ROOM: it stays idle and silent, with or without a send, and plays again after. */
+static void test_freeze_silence(void)
+{
+    static float x[FS], l[FS], r[FS];
+    setup(&F, dl1, 100, 70);
+    fxbus_freeze(&F, 1);
+    run(&F, 0, FS, l, r);
+    int silent = 1;
+    for (int i = 0; i < FS; i++)
+        silent &= l[i] == 0.0f && r[i] == 0.0f;
+    check(silent && F.room.quiet >= FX_RM_QUIET && F.room.frz == FX_FRZ_HOLD,
+          "FREEZE of silence: silent, idle, held");
+    rs = 31u;
+    for (int i = 0; i < FS; i++)
+        x[i] = 0.5f * rnd();
+    run(&F, x, FS, l, r);
+    for (int i = 0; i < FS; i++)
+        silent &= l[i] == 0.0f && r[i] == 0.0f;
+    check(silent, "  and a send into it is not heard");
+    fxbus_freeze(&F, 0);
+    run(&F, x, FS, l, r);
+    run(&F, x, FS, l, r);                                   /* (the release ends at 1.1 s) */
+    check(rms_db(l + FS / 2, FS / 2) > -30.0 && F.room.frz == FX_FRZ_OFF, "  let go: the reverb plays the send again");
+}
+
 /* Print the whole bus's host time per sample with ROOM at its busiest (information: not checked). */
 static void info_host_time(void)
 {
@@ -551,6 +800,14 @@ static void info_host_time(void)
     clock_gettime(CLOCK_MONOTONIC, &b);
     printf("  info ROOM: %.1f ns per sample (the whole fxbus, host)\n",
            ((b.tv_sec - a.tv_sec) * 1e9 + (b.tv_nsec - a.tv_nsec)) / (4000.0 * N));
+    fxbus_freeze(&F, 1);
+    run(&F, 0, FS, 0, 0);
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    for (int k = 0; k < 4000; k++)
+        fxbus_process_st(&F, zero, zero, zero, zero, l, r, N);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    printf("  info ROOM frozen: %.1f ns per sample\n",
+           ((b.tv_sec - a.tv_sec) * 1e9 + (b.tv_nsec - a.tv_nsec)) / (4000.0 * N));
 }
 
 int main(void)
@@ -563,6 +820,11 @@ int main(void)
     test_hot_send();
     test_knobs_while_playing();
     test_mono();
+    test_freeze_hold(73, 57);
+    test_freeze_hold(127, 115);
+    test_freeze_clicks();
+    test_freeze_release();
+    test_freeze_silence();
     info_host_time();
     printf("reverb: %s\n", fails ? "FAIL" : "ok");
     return fails != 0;
