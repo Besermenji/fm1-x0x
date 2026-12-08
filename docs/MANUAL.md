@@ -111,7 +111,7 @@ page. SEQ, EDIT and ARP show the part you choose with ALGORITHM.
 | PLAY | Starts and stops. |
 | REC | Turns recording on and off. It records notes, knob moves, and on the SONG screen the song. On a part's screens, the keys become a keyboard while it's on. |
 | White keys | Pick steps. On HOME, they pick patterns. On MASTER and FX, they do nothing. |
-| Black keys | The first five are the parts (303A, 303B, STAB, SUB, PAD): on HOME and SONG they mute a part, and on the mixer they pick one. On the keyboard, all the black keys play notes. |
+| Black keys | The first five are the parts (303A, 303B, STAB, SUB, PAD): on HOME and SONG they mute a part, and on the mixer they pick one. On HOME, the sixth freezes the reverb (section 11). On the keyboard, all the black keys play notes. |
 
 **Hold HOME** for these shortcuts:
 
@@ -120,8 +120,9 @@ page. SEQ, EDIT and ARP show the part you choose with ALGORITHM.
 - Hold HOME and tap SEQ in time to tap the tempo.
 - Hold HOME and press a white key to pick a pattern from any screen.
 - Hold HOME and press one of black keys 1 to 5 to mute a part on the mixer's PARTS page.
+- Hold HOME and press black key 6 to freeze the reverb from any screen.
 
-![The keys: white keys 1 to 16 are steps 1 to 16 (on HOME, patterns). Black keys 1 to 5 are 303A, 303B, STAB, SUB and PAD (on HOME and SONG their mutes, on the mixer the part the knobs set).](img/fm1-keys.svg "What the keys do")
+![The keys: white keys 1 to 16 are steps 1 to 16 (on HOME, patterns). Black keys 1 to 5 are 303A, 303B, STAB, SUB and PAD (on HOME and SONG their mutes, on the mixer the part the knobs set). Black key 6 on HOME freezes the reverb.](img/fm1-keys.svg "What the keys do")
 
 In Felucca, the SEL button is labeled SCL.
 
@@ -501,6 +502,22 @@ SEL's list has more under MORE: each effect's low cut and return level, and PING
 bounces the echoes between left and right. At 0 it's off, at 127 the echoes go hard left and
 right, and in between they sit closer together. A new project starts at 20, a narrow bounce.
 
+### FREEZE
+
+FREEZE holds the reverb's tail for as long as you like, so a breakdown can hang in the air while
+the parts are muted. While it's held, nothing new goes into the reverb. When you let it go, the
+tail fades over about a second.
+
+- On HOME, press black key 6. On any other screen, hold HOME and press it.
+- Tap the key to latch FREEZE, and tap it again to let go. Or hold the key for 0.4 s or more, and
+  FREEZE lets go when you do.
+- The top line says FREEZE ON or FREEZE OFF, and on HOME the key is bright while it's held.
+- While it's held, DECAY and TONE take effect only after you let go. The reverb's return level
+  still works at once.
+- FREEZE isn't saved with the project. A restore, a factory reset and PERF TEST let it go.
+
+A MIDI controller can hold it too (CC 85, section 14).
+
 ---
 
 ## 12. Mix and master
@@ -605,7 +622,8 @@ load and its peak, any dropouts, and how much of the processor each part is usin
 For a proper measurement, press SEL and choose RUN PERF TEST. X0X plays three patterns of its own
 for about 15 seconds: ONE 303, BOTH 303S, then 303S+SYN, all five parts as
 busy as they get. Then it puts your project back exactly as it was and shows the results. Press HOME or PLAY to
-stop the test early.
+stop the test early. The test lets go of FREEZE first. To see what FREEZE costs, hold it with your
+own patterns playing and watch the performance page.
 
 X0X uses both of the FM-1's processor cores. 303B, the STAB, SUB and PAD play on the second core, so
 the 303B+SYN share on the performance page is the time the first core waits for them. CORE 2 is the
@@ -756,7 +774,10 @@ On MIX MIDI CH:
 | 74, 71 | The master's FILTER again, and its RESO |
 | 20, 21 | The reverb's DECAY and TONE |
 | 22–25 | The delay's TIME, FEEDBACK, TONE and TAPE |
+| 85 | FREEZE: 64 or more holds the reverb's tail, less lets it go |
 | 102–106 | The levels of 303A, 303B, STAB, SUB and PAD |
+
+CC 85 is not a knob: it records no motion, isn't an undo step and is never sent out.
 
 A switch such as WAVE flips at 64. CC 120 (all sound off) and CC 123 (all notes off) on a part's
 channel let go of the notes that MIDI holds there.

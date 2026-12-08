@@ -25,7 +25,7 @@ no driver needed.
 |---|---|---|
 | 303 A and B | Open303 with Devilfish-style ranges, each with a TB-3PO line generator | [schwung-303](https://github.com/charlesvestal/schwung-303), [schwung-tb3po](https://github.com/charlesvestal/schwung-tb3po) |
 | STAB | A chord voice: a saw per note, the 303's filter, an envelope and drive | X0X's own blocks |
-| Effects and master | Reverb, tempo-synced delay, drive, compressor, filter and limiter | the delay and drive ported from [9W9](https://github.com/athousanddetails/schwung-9W9) (after ER-99); the reverb by luchak |
+| Effects and master | Reverb with FREEZE, tempo-synced delay, drive, compressor, filter and limiter | the delay and drive ported from [9W9](https://github.com/athousanddetails/schwung-9W9) (after ER-99); the reverb by luchak |
 
 Each part has its own step length (up to 64 steps) and rate, so they can drift against each
 other and against the 16-step bar. Pattern changes wait for the end of the bar, and patterns can

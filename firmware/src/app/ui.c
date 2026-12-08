@@ -123,6 +123,7 @@ static song_t *song(void) { return &proj.arr.song; }
 static int bidx(void) { return ui.part; }             /* the part on screen: its line, its keyboard state */
 static int kbd_on(void) { return ui.rec || ui.freeplay[bidx()]; }   /* the keys a keyboard */
 static uint8_t kbd_held_note[NPARTS];
+static uint8_t kbd_held_key[NPARTS];                  /* the key that started it + 1 */
 static int held_note_of(const bpart_t *bp, int s);
 static void sp_step(int s);                   /* a step put on / off, to a screen reader */
 
@@ -441,6 +442,7 @@ static void pref_set(pref_t r, int v)
         if (!v && kbd_held_note[r.a]) {                /* a key still down: let it go */
             engine_bass_off(r.a);
             kbd_held_note[r.a] = 0;
+            kbd_held_key[r.a] = 0;
         }
         break;
     case R_SREP:
@@ -1571,14 +1573,15 @@ static int32_t accel(int role, int32_t s, int range)
     return s * (int32_t)m;
 }
 
+static void step_let_go(void);
 static void set_view(int v)
 {
+    step_let_go();
     if (v != ui.view)
         ui.prev_view = ui.view;
     if (v == V_PERF && ui.view != V_PERF)
         perf.have = 0;                                /* its counts ran on unseen: the first window starts them */
     ui.view = (uint8_t)v;
-    ui.held_step = -1;
     ui.overlay = O_NONE;
     build_pages();
 }
@@ -1703,14 +1706,15 @@ static void lock_turn(pref_t r, int e, int role)
 }
 static void lock_release(void)                        /* the held step let go: stopped, the knobs' own back */
 {
-    int i;
+    int p, i;
     if (seq.playing)
         return;
-    for (i = 0; i < 4; i++) {
-        pref_t r = pg.r[cur_page()][i];
-        if (lockable(r))
-            engine_set(r.a, r.b, r.c, proj.sound.v[r.a][r.b][r.c]);
-    }
+    for (p = 0; p < pg.n; p++)                        /* every page: it may have turned since the lock */
+        for (i = 0; i < 4; i++) {
+            pref_t r = pg.r[p][i];
+            if (lockable(r))
+                engine_set(r.a, r.b, r.c, proj.sound.v[r.a][r.b][r.c]);
+        }
 }
 /* probability: SEQ or EDIT, a step held, SELECT sets its chance (5..100 %, a T_PROB lane: motion.h's
  * MOT_NONE = always) */
@@ -1863,10 +1867,17 @@ static void kbd_rec_tick(void)                         /* each pass of the main 
 
 static void bass_kbd(int key, int down)
 {
-    int b = bidx(), n = kbd_note(key), legato = kbd_held_note[b] != 0;
+    int b = bidx(), n = kbd_note(key), legato;
+    if (!down)                                            /* the note this key started, though ALGORITHM or OCT */
+        for (b = 0; b < NPARTS && kbd_held_key[b] != key + 1; b++)   /* has moved on since */
+            ;
+    if (b >= NPARTS)
+        return;
+    legato = kbd_held_note[b] != 0;
     if (down) {
         engine_bass_on(b, n, (ui.btn & (1u << B_ENV)) != 0, legato);
         kbd_held_note[b] = (uint8_t)n;
+        kbd_held_key[b] = (uint8_t)(key + 1);
         if (ui.rec && !seq.playing) {
             bpart_t *bp = &cur_pat()->part[b];
             int len = bp->len ? bp->len : 16, p = (ui.wpos[b] % len + len - 1) % len;
@@ -1887,9 +1898,10 @@ static void bass_kbd(int key, int down)
             kbd_rec[b].first = kbd_rec[b].last = (uint8_t)s;
             mark_dirty();
         }
-    } else if (kbd_held_note[b] == n) {
+    } else {
         engine_bass_off(b);
         kbd_held_note[b] = 0;
+        kbd_held_key[b] = 0;
         kbd_rec_end(b);
     }
 }
@@ -2002,6 +2014,17 @@ static void bass_gate_turn(bpart_t *bp, int s, int e)
 
 /* an edit sounds (KEY SOUND): while stopped or recording, or always */
 static int key_sounds(void) { return proj.set.keysound || !seq.playing || ui.rec; }
+/* the held step let go: its preview and a p-lock's end. They are on the part and the screen shown, so before
+ * either changes */
+static void step_let_go(void)
+{
+    if (ui.step_preview)
+        engine_bass_off(bidx());
+    if (ui.held_step >= 0 && ui.step_edited)
+        lock_release();
+    ui.step_preview = 0;
+    ui.held_step = -1;
+}
 static void bass_step_key(int white, int down)
 {
     int b = bidx(), s = ui.spage * 16 + white;
@@ -2030,12 +2053,7 @@ static void bass_step_key(int white, int down)
             mark_dirty();
             sp_step(s);
         }
-        if (ui.step_preview)
-            engine_bass_off(b);
-        if (ui.step_edited && lock_step() >= 0)
-            lock_release();
-        ui.step_preview = 0;
-        ui.held_step = -1;
+        step_let_go();
     }
 }
 
@@ -2097,8 +2115,15 @@ static void key_event(int k, int down)
 {
     key_tap_ms = plat_key_tap_ms(k);
     int w = KEY_WHITE[k], bl = KEY_BLACK[k], wp = w >= 0 ? ui.pbank * 16 + w : -1;   /* wp: a white key's pattern */
-    if (!down && kbd_held_note[bidx()])                /* a note the key plays ends with it, whatever the screen */
-        bass_kbd(k, 0);                                /* or HOME make of the release */
+    if (!down) {                                       /* what the key started ends with it, whatever the screen, */
+        bass_kbd(k, 0);                                /* REC or HOME make of the release */
+        if (w >= 0 && ui.held_step == ui.spage * 16 + w) {
+            if (ui.overlay == O_ASK || perf_testing())
+                step_let_go();                         /* (a question up, or the test: the pattern stays) */
+            else
+                bass_step_key(w, 0);
+        }
+    }
     if (!down && ui.frz_key == k + 1) {                /* FREEZE's key let go, on whatever screen is up now */
         ui.frz_key = 0;
         if (key_tap_ms >= FRZ_HOLD)                   /* (the scan's time: a late frame does not make a tap a hold) */
@@ -2513,7 +2538,10 @@ static void input(void)
             turn_ref(list_rows[ui.list_sel], e, EN_ALGO);
         } else {
             int p = ui.part + (e > 0 ? 1 : -1);
-            ui.part = (uint8_t)(p < 0 ? 0 : p >= NPARTS ? NPARTS - 1 : p);
+            p = p < 0 ? 0 : p >= NPARTS ? NPARTS - 1 : p;
+            if (p != ui.part)
+                step_let_go();                        /* a held step is the part's that is leaving */
+            ui.part = (uint8_t)p;
             build_pages();
             if (ui.view == V_MIX) {                   /* MIX follows: that part, on PARTS */
                 ui.mixsel = ui.part;

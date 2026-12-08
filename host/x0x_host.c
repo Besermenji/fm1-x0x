@@ -668,6 +668,7 @@ static int key_of(const char *s)
 
 static bpart_t line_snap[NPARTS];                 /* "snapline" */
 extern uint32_t eng_host_played;                 /* engine.c */
+extern int eng_host_pot(int p, int i);
 static pattern_t pat_snap[NPAT];                  /* "snapproj": the patterns, for "expect projsame" */
 /* ------------------------------------------- backup / restore over USB --- */
 /* backup.c's image, made and taken from the simulated store (the device's side and its safety: tests/backup_test.c) */
@@ -783,8 +784,9 @@ static int expect(const char *what, const char *val)
         got = memcmp(cur_pat()->part[b].step, line_snap[b].step, sizeof line_snap[b].step) != 0;
     } else if (!strcmp(what, "freeze"))              /* the reverb's FREEZE: 1 held */
         got = engine_freeze_on();
-    else if (!strcmp(what, "kbdheld"))              /* 1: the keyboard holds a note on the part shown */
-        got = kbd_held_note[bidx()] != 0;
+    else if (!strncmp(what, "kbdheld", 7) &&        /* 1: the keyboard holds a note on the part shown; kbdheldP: on part P */
+             (!what[7] || (what[7] >= '0' && what[7] < '0' + NPARTS && !what[8])))
+        got = kbd_held_note[what[7] ? what[7] - '0' : bidx()] != 0;
     else if (!strcmp(what, "guard"))               /* the overload guard: 1 engaged */
         got = engine_guard_active();
     else if (!strcmp(what, "guardcount"))
@@ -831,6 +833,8 @@ static int expect(const char *what, const char *val)
         got = ui.help;
     else if (!strcmp(what, "helpfits"))
         got = help_fits();
+    else if (!strncmp(what, "pot", 3) && what[3] >= '0' && what[3] < '0' + NBASS && what[4] == '.')
+        got = eng_host_pot(what[3] - '0', atoi(what + 5));   /* potP.I: what 303 P plays pot I with (not the knob's own) */
     else if (!strcmp(what, "played"))              /* sequenced 303 notes that sounded (a step's chance) */
         got = (int)eng_host_played;
     else if (!strcmp(what, "noteskew"))            /* MIDI note-ons past the 303 notes that sounded */

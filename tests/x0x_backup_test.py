@@ -254,6 +254,7 @@ dev = FakeX0X(other, identity="FM-1_8010401")
 ok(run(["restore", v1, "--yes"], dev)[0] == 0 and dev.image == open(v1, "rb").read(), "a 1.4 backup into 1.4.1")
 dev = FakeX0X(other, identity="FM-1_8010600")
 ok(run(["restore", path, "--yes"], dev)[0] == 0 and dev.image == img, "a 1.5 backup into a later release")
+ok(B.format_of((1, 6, 0)) == 2, "1.6 stays on data format 2: its new voices sit behind the engine tag")
 empty = path + ".set"
 open(empty, "wb").write(B.build([(o, d if o == 0 else b"") for o, d in objs]))
 dev = FakeX0X(other, identity="FM-1_8010401")

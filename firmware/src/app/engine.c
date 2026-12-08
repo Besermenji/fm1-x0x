@@ -413,6 +413,7 @@ static int prob_skip(int part)                        /* ISR: 1 = this step does
 }
 #ifdef X0X_HOST
 uint32_t eng_host_played;              /* the simulator's tests: sequenced 303 notes that sounded */
+int eng_host_pot(int p, int i) { return b303[p].pot[i]; }   /* and the value 303 p plays its pot i with */
 #endif
 static int s_bon(void *x, int p, int note, int acc, int sl)
 {
