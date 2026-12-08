@@ -1,0 +1,188 @@
+# What a key started ends with it, though ALGORITHM, OCT, REC or the screen has changed since: a keyboard note,
+# and a held step's preview (the factory patterns' lines are empty)
+# (the guard sees what "load" says, not this machine's timing)
+load 0
+wait 300
+# the keyboard on 303A, ALGORITHM to 303B before letting go
+tap EDIT
+tap REC
+key w0 down
+wait 300
+expect kbdheld0 1
+turn ALGO 1
+key w0 up
+wait 100
+expect kbdheld0 0
+wait 3900
+peakreset
+wait 1000
+expect peak_db_max -50
+turn ALGO -1
+# OCT+ before letting go: the key's note is not the one it started
+key w0 down
+wait 300
+tap OCT+
+key w0 up
+wait 100
+expect kbdheld0 0
+wait 3900
+peakreset
+wait 1000
+expect peak_db_max -50
+tap OCT-
+tap REC
+# the PAD, back to 303A before letting go
+turn ALGO 4
+expect part 4
+tap REC
+key w0 down
+wait 300
+turn ALGO -4
+key w0 up
+wait 100
+expect kbdheld4 0
+wait 3900
+peakreset
+wait 1000
+expect peak_db_max -50
+tap REC
+reboot
+load 0
+wait 300
+# a held step sounds (KEY SOUND, stopped): ALGORITHM, then HOME, then REC before letting go
+tap SEQ
+key w0 down
+wait 300
+turn ALGO 1
+key w0 up
+wait 4000
+peakreset
+wait 1000
+expect peak_db_max -50
+turn ALGO -1
+key w4 down
+wait 300
+tap HOME
+key w4 up
+wait 4000
+peakreset
+wait 1000
+expect peak_db_max -50
+tap SEQ
+key w8 down
+wait 300
+tap REC
+key w8 up
+wait 4000
+peakreset
+wait 1000
+expect peak_db_max -50
+tap REC
+# a quick tap spanning ALGORITHM does not take the other part's step off
+turn ALGO 1
+tapkey w0
+wait 400
+expect gate1.0 1
+turn ALGO -1
+expect gate0.0 1
+key w0 down
+wait 20
+turn ALGO 1 20
+key w0 up
+wait 100
+expect part 1
+expect gate1.0 1
+expect gate0.0 1
+# a p-locked cutoff (knob 48, the step's 68) goes back when the step is let go, though REC is on by then,
+reboot
+load 0
+wait 300
+turn SELECT -3
+# (EDIT's first page, step 1 on: the host's reboot keeps both)
+steps 303A "C2"
+expect pot0.0 48
+key w0 down
+spin K1 20
+wait 50
+expect pot0.0 68
+tap REC
+key w0 up
+wait 50
+expect pot0.0 48
+tap REC
+# a list is open,
+key w0 down
+spin K1 1
+wait 50
+tap SEL
+key w0 up
+wait 50
+expect pot0.0 48
+tap HOME
+# or the page has turned (EDIT again)
+key w0 down
+spin K1 1
+wait 50
+tap EDIT
+key w0 up
+wait 50
+expect pot0.0 48
+# a question up when the step is let go (SAVE + a used pattern's key): the step stays, its sound ends
+reboot
+load 0
+wait 300
+pattern 2
+steps 303A "C2"
+pattern 1
+steps 303A "C2"
+tap SEQ
+key w0 down
+wait 20
+press SAVE
+tapkey w1
+release SAVE
+key w0 up
+wait 100
+expect gate0.0 1
+tap HOME
+wait 4000
+peakreset
+wait 1000
+expect peak_db_max -50
+# two keys on the same note (OCT between them): letting the first go leaves the second's
+reboot
+load 0
+wait 300
+tap EDIT
+tap REC
+key 12 down
+wait 100
+tap OCT+
+key 0 down
+wait 100
+key 12 up
+wait 100
+expect kbdheld0 1
+key 0 up
+wait 100
+expect kbdheld0 0
+tap OCT-
+tap REC
+# FREE PLAY off lets a held key's note go for good: its release later cuts nothing
+tap SEQ
+turn SELECT 1
+turn K1 1
+key 12 down
+wait 100
+turn K1 -1
+expect kbdheld0 0
+turn K1 1
+tap OCT+
+key 0 down
+wait 100
+key 12 up
+wait 100
+expect kbdheld0 1
+key 0 up
+wait 100
+expect kbdheld0 0
