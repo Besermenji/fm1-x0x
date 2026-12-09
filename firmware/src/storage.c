@@ -18,9 +18,10 @@
 #define ST_PAYLOAD_MAX (ST_SECTOR - ST_PAYLOAD_OFF)
 
 /* flash map, X0X (plat.h OBJ_*): settings 0xFC000 (FL_GLOB); sound, patterns 1-8, patterns 9-16,
- * the song at 0x97000.. (2 sectors each, below the user sample slots at 0xA0000); the panel
- * calibration at 0xDC000 and motion at 0xDE000 (Felucca's user-preset area, unused by X0X). Nothing
- * above 0xDFFFF: 0xE0000.. is the update loader's staging area. */
+ * the song at 0x97000.. (2 sectors each); the panel calibration at 0xDC000 and motion at 0xDE000
+ * (Felucca's user-preset area, unused by X0X). 0xA0000..0xDBFFF is free (it held the sample uploads
+ * until 1.7: what is left there is never read), and the objects stay where they are so that every
+ * saved project still loads. Nothing above 0xDFFFF: 0xE0000.. is the update loader's staging area. */
 typedef struct {
     uint32_t magic;
     uint16_t type, slot;

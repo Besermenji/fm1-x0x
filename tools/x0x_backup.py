@@ -7,7 +7,7 @@
     python3 tools/x0x_backup.py info FILE
 
 A backup (.x0b) holds the project: the sounds, the 32 patterns, the song, the knob motion, the tempo and the
-settings. Not what is in the sample slots, and not the panel's calibration. X0X can play on while it is backed up
+settings. Not the panel's calibration. X0X can play on while it is backed up
 (changes not saved yet are left out then: stop first to have them).
 
 This is for our build (firmware numbers FM-1_8XXYYZZ), 1.4 or later. The sounds and the patterns are saved in a data

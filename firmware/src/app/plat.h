@@ -52,14 +52,6 @@ enum { OBJ_SET, OBJ_SOUND, OBJ_PAT0, OBJ_PAT1, OBJ_PANEL, OBJ_SONG, OBJ_MOTION, 
 /* flash: OBJ_SET 0xFC000; SOUND / PAT0 / PAT1 / SONG 0x97000.. (2 sectors each); OBJ_PANEL 0xDC000,
  * OBJ_MOTION 0xDE000 (all inside Felucca's data area, 0x97000..0xDFFFF) */
 
-/* user sample slots (app/slots.c), read in place; 0 = empty slot. A sample voice will play them */
-#define PLAT_NSLOTS 3
-/* every zone of a slot is one sample (tools/fm1_sample_upload.py: one WAV a zone) */
-#define PLAT_SLOT_ZONES 16
-int plat_slot_zones(int k);            /* samples in slot k, 0 = empty */
-/* slot k, zone z: IMA ADPCM from predictor 0 / index 0, *nsamples, *rate in Hz; name = the slot's */
-const uint8_t *plat_slot(int k, int z, uint32_t *nsamples, uint32_t *rate, char name[9]);
-
 /* audio load in % of the render budget, and xruns since boot (device: from the ISR) */
 uint32_t plat_cpu_pct(void);
 /* the second core: 303 B renders there while the first renders 303 A (engine.c) */

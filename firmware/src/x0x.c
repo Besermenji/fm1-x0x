@@ -124,7 +124,6 @@ static void ota_commit(const uint8_t *parm)
     fm1_enter_update(parm);
 }
 
-#include "app/slots.c"
 #include "app/x0x.h"
 #define ANN_NAME "X0X " X0X_VERSION
 #include "ann_words.h"            /* the link to X0X's words file (tools/gen_words.py, from firmware/words.tsv) */
