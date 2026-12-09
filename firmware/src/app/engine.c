@@ -4,6 +4,7 @@
 #include "plat.h"
 #include "../dsp/bass303.h"
 #include "../dsp/stab.h"
+#include "../dsp/fm.h"
 #include "../dsp/sub.h"
 #include "../dsp/fxbus.h"
 #include "../dsp/master.h"
@@ -28,6 +29,10 @@ static bass303_t b303[NBASS] POOL;
 static stab_t stab POOL;                                 /* part 3's voice */
 static stab_t pad POOL;                                  /* part 5's */
 static sub_t subv POOL;                                  /* part 4's */
+static fm_t fmv[2] POOL;                                 /* the STAB's and the PAD's FM engine (fm.h) */
+/* each part's T_SYN engine tag as the ISR has it (what plays), set as slot SYN_TAG goes by (apply_param). The
+ * main loop's params follow the project's own tag instead (syn_fm_main) */
+static uint8_t syn_tag_isr[NPARTS];
 static float syn_buf[256] POOL;                          /* the STAB's stretch (the 303s use out_l, out_r) */
 static float pad_buf[256] POOL;                          /* the PAD's */
 static float sub_buf[256] POOL;                          /* the SUB's */
@@ -161,6 +166,26 @@ typedef char targets_fit[(NTARGETS <= C_BON) ? 1 : -1];
 /* a lane's track past MOT_PARTS never plays: the bar's (FX, master) is the last */
 typedef char mot_tracks[(MOT_PARTS == NTRACKS) ? 1 : -1];
 
+/* a T_SYN voice's params with engine fm (1: FM, on the STAB and the PAD; 0: the part's own) */
+static int syn_nparams(int v, int fm)
+{
+    if (fm && (v == PART_STAB || v == PART_PAD))
+        return fm_nparams();
+    return v == PART_STAB ? stab_nparams() : v == PART_SUB ? sub_nparams() : v == PART_PAD ? pad_nparams() : 0;
+}
+static const x0x_param_t *syn_param(int v, int fm, int i)
+{
+    if (fm && (v == PART_STAB || v == PART_PAD))
+        return fm_param(i);
+    return v == PART_STAB ? stab_param(i) : v == PART_SUB ? sub_param(i) : v == PART_PAD ? pad_param(i) : 0;
+}
+/* the project's engine on part v is FM: whose params the UI and the CCs see, whatever is sounding (PERF TEST
+ * plays a sound of its own) */
+static int syn_fm_main(int v)
+{
+    return v >= 0 && v < NPARTS && mot_base_snd && SYN_TAG_IS_FM(mot_base_snd->v[T_SYN][v][SYN_TAG]);
+}
+
 int engine_nvoices(int t)
 {
     switch (t) {
@@ -182,7 +207,7 @@ int engine_nparams(int t, int v)
     }
     case T_MIX: return MX_NPARAMS;                       /* every part: Level, Rev send, Dly send */
     case T_MST: return master_nparams();
-    case T_SYN: return v == PART_STAB ? stab_nparams() : v == PART_SUB ? sub_nparams() : v == PART_PAD ? pad_nparams() : 0;
+    case T_SYN: return syn_nparams(v, syn_fm_main(v));
     default: return 0;
     }
 }
@@ -194,14 +219,34 @@ const x0x_param_t *engine_param(int t, int v, int i)
     case T_FX: return fxbus_param(fx_param_at(v, i));
     case T_MIX: return (i >= 0 && i < MX_NPARAMS) ? &MIX_P[i] : 0;
     case T_MST: return master_param(i);
-    case T_SYN: return v == PART_STAB ? stab_param(i) : v == PART_SUB ? sub_param(i) : v == PART_PAD ? pad_param(i) : 0;
+    case T_SYN: return syn_param(v, syn_fm_main(v), i);
     default: return 0;
     }
 }
 
 
-/* a part's chord voice (stab.h), 0 if it has none */
+/* a part's chord voice (stab.h), 0 if it has none; and its FM voice (fm.h), 0 unless FM is what it plays (ISR) */
 static stab_t *syn_of(int p) { return p == PART_STAB ? &stab : p == PART_PAD ? &pad : 0; }
+static fm_t *fm_of(int p)
+{
+    return (p == PART_STAB || p == PART_PAD) && SYN_TAG_IS_FM(syn_tag_isr[p]) ? &fmv[p == PART_PAD] : 0;
+}
+
+/* the part's engine tag arrived (ISR): another engine cuts the part, the new one from silence (its pots follow) */
+static void syn_engine(int p, int tag)
+{
+    if (!syn_of(p) || tag == syn_tag_isr[p])
+        return;
+    if (!SYN_TAG_IS_FM(tag) && tag != (p == PART_STAB ? SYN_TAG_STAB : SYN_TAG_PAD))
+        return;                                       /* (not one of this part's) */
+    syn_tag_isr[p] = (uint8_t)tag;
+    if (SYN_TAG_IS_FM(tag))
+        fm_init(&fmv[p == PART_PAD]);
+    else if (p == PART_STAB)
+        stab_init(&stab);
+    else
+        stab_init_pad(&pad);
+}
 
 /* a part's voice: a note on or off (parts without one: nothing) */
 static void voice_on(int p, int note, int acc, int slide)
@@ -210,6 +255,8 @@ static void voice_on(int p, int note, int acc, int slide)
         bass303_note_on(&b303[p], note, acc, slide);
     else if (p == PART_SUB)
         sub_note_on(&subv, note, acc, slide);
+    else if (fm_of(p))
+        fm_note_on(fm_of(p), note, acc, slide);
     else if (syn_of(p))
         stab_note_on(syn_of(p), note, acc, slide);
 }
@@ -219,6 +266,8 @@ static void voice_off(int p)
         bass303_note_off(&b303[p]);
     else if (p == PART_SUB)
         sub_note_off(&subv);
+    else if (fm_of(p))
+        fm_note_off(fm_of(p));
     else if (syn_of(p))
         stab_note_off(syn_of(p));
 }
@@ -255,8 +304,12 @@ static void apply_param(int t, int v, int i, int val)    /* ISR */
         break;
     case T_MST: master_set(&mst, i, val); break;
     case T_SYN:
-        if (v == PART_SUB)
+        if (i == SYN_TAG)
+            syn_engine(v, val);
+        else if (v == PART_SUB)
             sub_set(&subv, i, val);
+        else if (fm_of(v))
+            fm_set(fm_of(v), i, val);
         else if (syn_of(v))
             stab_set(syn_of(v), i, val);
         break;
@@ -264,7 +317,10 @@ static void apply_param(int t, int v, int i, int val)    /* ISR */
     }
 }
 
-void engine_set(int t, int v, int i, int val) { cq_put((uint32_t)t, (uint32_t)v, (uint32_t)i, (uint32_t)val); }
+void engine_set(int t, int v, int i, int val)
+{
+    cq_put((uint32_t)t, (uint32_t)v, (uint32_t)i, (uint32_t)val);
+}
 
 /* the output's scale: Felucca's -6 dBFS ceiling of the 24-bit codec (2^22), or its full scale (LOUD); the
  * clamp keeps an over from wrapping (normal: the codec's own full scale, as before) */
@@ -317,9 +373,11 @@ void engine_sound_defaults(sound_t *s)
         z[i] = 0;
     for (t = 0; t < NTARGETS; t++)
         for (v = 0; v < engine_nvoices(t) && v < NVOICES_MAX; v++)
-            for (i = 0; i < engine_nparams(t, v) && i < NPARAMS_MAX; i++) {
-                const x0x_param_t *p = engine_param(t, v, i);
-                s->v[t][v][i] = p ? p->def : 0;
+            for (i = 0; i < NPARAMS_MAX; i++) {           /* (T_SYN: each part's own engine, whatever plays now) */
+                const x0x_param_t *p = t == T_SYN ? (i < syn_nparams(v, 0) ? syn_param(v, 0, i) : 0)
+                                                  : i < engine_nparams(t, v) ? engine_param(t, v, i) : 0;
+                if (p)
+                    s->v[t][v][i] = p->def;
             }
     /* the factory mix: big beat (Chemical Brothers, Fatboy Slim). The 303 screams through its RAT; the
      * master squeezes. Each engine's own voicing (its pot defaults) is left as its original;
@@ -357,14 +415,14 @@ uint32_t engine_sound_check(sound_t *s)
     int i, k;
     for (k = 0; k < NSYN; k++) {
         const int v = SYN[k].part;
-        if (s->v[T_SYN][v][SYN_TAG] == SYN[k].tag)
-            continue;                                /* saved with this engine */
+        if (s->v[T_SYN][v][SYN_TAG] == SYN[k].tag || (v != PART_SUB && SYN_TAG_IS_FM(s->v[T_SYN][v][SYN_TAG])))
+            continue;                                /* saved with one of its engines */
         if (!s->v[T_SYN][v][SYN_TAG] && !s->v[T_MIX][v][MX_REV] && !s->v[T_MIX][v][MX_DLY]) {
             s->v[T_MIX][v][MX_REV] = SYN[k].rev;     /* saved before the part had a voice, its sends never */
             s->v[T_MIX][v][MX_DLY] = SYN[k].dly;     /* set: the factory's */
         }
         for (i = 0; i < NPARAMS_MAX; i++) {          /* another engine's, or none: its defaults */
-            const x0x_param_t *p = engine_param(T_SYN, v, i);
+            const x0x_param_t *p = syn_param(v, 0, i);
             s->v[T_SYN][v][i] = p ? p->def : 0;
         }
         s->v[T_SYN][v][SYN_TAG] = SYN[k].tag;
@@ -380,9 +438,40 @@ void engine_apply_sound(const sound_t *s)
     engine_set(T_MST, 0, MST_DJF, s->v[T_MST][0][MST_DJF]);       /* follow as saved (a project's own sound) */
     for (t = 0; t < NTARGETS; t++)
         for (v = 0; v < engine_nvoices(t) && v < NVOICES_MAX; v++)
-            for (i = 0; i < engine_nparams(t, v) && i < NPARAMS_MAX; i++)
-                if (t != T_MST || i < MST_COMP1)
-                    engine_set(t, v, i, s->v[t][v][i]);
+            if (t == T_SYN)
+                engine_apply_voice(s, v);
+            else
+                for (i = 0; i < engine_nparams(t, v) && i < NPARAMS_MAX; i++)
+                    if (t != T_MST || i < MST_COMP1)
+                        engine_set(t, v, i, s->v[t][v][i]);
+}
+
+void engine_apply_voice(const sound_t *s, int v)
+{
+    int i, k;
+    for (k = 0; k < NSYN && SYN[k].part != v; k++)
+        ;
+    if (k == NSYN)
+        return;                                      /* (no voice of its own) */
+    engine_set(T_SYN, v, SYN_TAG, s->v[T_SYN][v][SYN_TAG]);   /* first: the engine the pots below are for */
+    for (i = 0; i < syn_nparams(v, SYN_TAG_IS_FM(s->v[T_SYN][v][SYN_TAG])) && i < SYN_TAG; i++)   /* s's engine */
+        engine_set(T_SYN, v, i, s->v[T_SYN][v][i]);
+}
+
+int engine_syn_engine(sound_t *s, int v, unsigned tag)
+{
+    int i;
+    const int fm = SYN_TAG_IS_FM(tag);
+    if (v != PART_STAB && v != PART_PAD)
+        return 0;
+    if (!fm && tag != (v == PART_STAB ? SYN_TAG_STAB : SYN_TAG_PAD))
+        return 0;
+    for (i = 0; i < SYN_TAG; i++) {
+        const x0x_param_t *p = i < syn_nparams(v, fm) ? syn_param(v, fm, i) : 0;
+        s->v[T_SYN][v][i] = !p ? 0 : fm ? fm_start_pots((int)(tag - SYN_TAG_FM0))[i] : p->def;
+    }
+    s->v[T_SYN][v][SYN_TAG] = (uint8_t)tag;
+    return 1;
 }
 
 void engine_bass_on(int part, int note, int accent, int slide)   /* any part's voice (the UI's keys) */
@@ -548,8 +637,8 @@ int engine_cc_param(int role, int cc, int *t, int *v, int *i)
         *v = role;
         if (role == PART_SUB)                           /* the aliases, as on the 303s: 75 is a 303's DECAY, */
             p = cc == 74 ? SUB_CUTOFF : cc == 71 ? SUB_RESO : cc == 75 ? SUB_DECAY : -1;     /* here the SUB's, */
-        else                                            /* there the filter envelope's */
-            p = cc == 74 ? STAB_CUTOFF : cc == 71 ? STAB_RESO : cc == 75 ? STAB_FDECAY : -1;
+        else if (!syn_fm_main(role))                    /* there the filter envelope's (FM: no filter, */
+            p = cc == 74 ? STAB_CUTOFF : cc == 71 ? STAB_RESO : cc == 75 ? STAB_FDECAY : -1;   /* no aliases) */
         if (p < 0 && cc >= STAB_CC0 && cc < STAB_CC0 + engine_nparams(T_SYN, role))
             p = cc - STAB_CC0;
         *i = p;
@@ -559,7 +648,7 @@ int engine_cc_param(int role, int cc, int *t, int *v, int *i)
     }
 }
 
-int engine_cc_of(int t, int v, int i, int *role)
+static int cc_of(int t, int v, int i, int *role, int fm)   /* fm: a T_SYN voice's engine */
 {
     uint32_t k;
     switch (t) {
@@ -571,7 +660,7 @@ int engine_cc_of(int t, int v, int i, int *role)
         return v >= 0 && v < NBASS && i >= 0 && i < BASS303_NPARAMS ? BASS_CC[i] : -1;
     case T_SYN:
         *role = v;
-        return i >= 0 && i < engine_nparams(T_SYN, v) ? STAB_CC0 + i : -1;
+        return i >= 0 && i < syn_nparams(v, fm) ? STAB_CC0 + i : -1;
     default:
         *role = CC_ROLE_MIX;
         for (k = 0; k < MIXCH_SENT; k++)
@@ -581,9 +670,14 @@ int engine_cc_of(int t, int v, int i, int *role)
     }
 }
 
-static int cc_scaled(int t, int v, int i, int val)       /* a pot's value as 0..127 */
+int engine_cc_of(int t, int v, int i, int *role)
 {
-    const x0x_param_t *d = engine_param(t, v, i);
+    return cc_of(t, v, i, role, t == T_SYN && syn_fm_main(v));
+}
+
+static int cc_scaled(int t, int v, int i, int val, int fm)   /* a pot's value as 0..127 */
+{
+    const x0x_param_t *d = t == T_SYN ? syn_param(v, fm, i) : engine_param(t, v, i);
     int max = d && d->max ? d->max : 127;
     return (val * 127 + max / 2) / max;
 }
@@ -599,10 +693,11 @@ static void cc_put(int ch, int cc, int val, int isr)
  * the packets sent, 0 none */
 static int cc_out(int t, int v, int i, int val, uint32_t *key, int isr)
 {
-    int role, cc = engine_cc_of(t, v, i, &role), ch, x, n = 0;
+    const int fm = t == T_SYN && (isr ? fm_of(v) != 0 : syn_fm_main(v));   /* the ISR: what plays */
+    int role, cc = cc_of(t, v, i, &role, fm), ch, x, n = 0;
     if (cc < 0)
         return 0;
-    x = cc_scaled(t, v, i, val);
+    x = cc_scaled(t, v, i, val, fm);
     x = x < 0 ? 0 : x > 127 ? 127 : x;
     ch = engine_cc_chan(role);
     if (ch < 16) {
@@ -864,15 +959,25 @@ static float out_l[256], out_r[256];
  * bit 17 on the second core, which times itself with the 24 MHz timer (c2: the cycle counter is the first
  * core's). PERF's 303B+SYN stage is the first core's wait for it, or with one core the four voices */
 #define JOB_CORE2 (1u << 17)
+/* the STAB's or the PAD's stretch, from the engine it has (not inlined: core2_job's frame, under 303 B's on the
+ * second core's stack, stays as small as it was) */
+__attribute__((noinline)) static void syn_render(int p, float *out, int n)
+{
+    fm_t *f = fm_of(p);
+    if (f)
+        fm_render(f, out, n);                         /* (idle: zeros, near enough free) */
+    else
+        stab_render(syn_of(p), out, n);
+}
 static void core2_job(uint32_t arg)
 {
     int other = (arg & JOB_CORE2) != 0;
     uint32_t t0 = other ? plat_ticks24() : plat_cycles(), at = arg >> 9 & 0xFFu;
     int n = (int)(arg & 0x1FFu);
     bass303_render(&b303[1], out_r + at, n);
-    stab_render(&stab, syn_buf + at, n);              /* (idle: zeros, near enough free) */
+    syn_render(PART_STAB, syn_buf + at, n);
     sub_render(&subv, sub_buf + at, n);
-    stab_render(&pad, pad_buf + at, n);
+    syn_render(PART_PAD, pad_buf + at, n);
     if (other)
         c2.busy += plat_ticks24() - t0;
     else
@@ -891,9 +996,9 @@ static void render_sub(uint32_t at, uint32_t n)
     int on2;
     idle[0] = b303[0].idle;                               /* idle: the render writes zeros. Read before the */
     idle[1] = b303[1].idle;                               /* second core has them */
-    idle[2] = stab.idle;
+    idle[2] = fm_of(PART_STAB) ? fmv[0].idle : stab.idle;
     idle[3] = subv.idle;
-    idle[4] = pad.idle;
+    idle[4] = fm_of(PART_PAD) ? fmv[1].idle : pad.idle;
     on2 = plat_cpu2_run(core2_job, arg | JOB_CORE2);
     for (i = 0; i < n; i++)
         dry_l[i] = dry_r[i] = rev[i] = dly[i] = 0.0f;
@@ -1010,6 +1115,13 @@ void engine_init(pattern_t *patterns, song_t *song, lane_t *lanes, const sound_t
     stab_init(&stab);
     stab_init_pad(&pad);
     sub_init(&subv);
+    fm_init(&fmv[0]);
+    fm_init(&fmv[1]);
+    for (p = 0; p < NPARTS; p++)
+        syn_tag_isr[p] = 0;
+    syn_tag_isr[PART_STAB] = SYN_TAG_STAB;
+    syn_tag_isr[PART_PAD] = SYN_TAG_PAD;
+    syn_tag_isr[PART_SUB] = SYN_TAG_SUB;
     fxbus_init(&fx, dly_buf, DLY_LEN);
     frz_req = frz_done = 0;
     master_init(&mst);

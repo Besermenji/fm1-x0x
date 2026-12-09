@@ -107,6 +107,21 @@ def tests(d):
     check(len(again.sounds) < len(made.sounds) and 9 not in again.pcs, "an import leaves out what is the base's")
     check(objects(d / "m1.x0b") == objects(d / "m2.x0b"), "madeup.x0s: build, import, build: the same six objects")
 
+    # an FM part: its Engine and every knob, so that a start's value never stands in for one the song left out
+    fm = xs.parse("sound STAB Engine Bell\nsound STAB Decay 55\nsound STAB Sustn 0\nsound PAD Engine Screech\n", "fm")
+    xs.build(fm, d / "fm1.x0b")
+    text = xs.import_(d / "fm1.x0b")
+    check("sound STAB Engine Bell" in text and "sound STAB Decay 55" in text and "sound STAB Sustn 0" in text
+          and "sound STAB LEVEL" not in text, "an FM part imports with its Engine and all its knobs")
+    xs.build(xs.parse(text, "fm2"), d / "fm2.x0b")
+    check(objects(d / "fm1.x0b") == objects(d / "fm2.x0b"), "FM: build, import, build: the same six objects")
+    path = d / "fmset.x0s"
+    path.write_text("sound STAB Mod 2\n", "utf-8")
+    refused(lambda: xs.sound_set(path, "STAB", "Cutoff", 5) if xs.sound_set(path, "STAB", "Engine", "Bell") else None,
+            "no param 'Cutoff'", "sound_set of a chord knob on an FM part")
+    check(path.read_text("utf-8").splitlines() == ["sound STAB Engine Bell", "sound STAB Mod 2"],
+          "sound_set puts Engine before the part's params")
+
     # the shown pattern is not part of a project: a song ending on another pattern builds the same file
     xs.build(xs.parse(Path(SONGS / "roundtrip.x0s").read_text("utf-8") + "\npattern 30\n"), d / "rt30.x0b")
     check((d / "rt30.x0b").read_bytes() == (d / "rt.x0b").read_bytes(), "the pattern a song ends on is not saved")

@@ -14,7 +14,7 @@ if [ ! -f build/gen/x0x_dsp_tables.h ] || [ tools/gen_dsp_tables.py -nt build/ge
     python3 tools/gen_dsp_tables.py build/gen/x0x_dsp_tables.h >/dev/null
 fi
 python3 tools/gen_words.py firmware/words.tsv web/words build/gen/ann_words.h >/dev/null
-U="firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/sub.c firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c
+U="firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/fm.c firmware/src/dsp/sub.c firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c
    firmware/src/seq/pattern.c firmware/src/seq/motion.c firmware/src/app/engine.c"
 # shellcheck disable=SC2086
 $CC -O2 -ffp-contract=off -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \

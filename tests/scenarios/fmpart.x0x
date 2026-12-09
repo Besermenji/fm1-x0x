@@ -1,0 +1,176 @@
+# FM (fm1-x0x#24): the STAB's and the PAD's second engine. ENGINE (knob 4 of the part's last page) picks CHORD or FM
+# from a start (BELL CLANG PAD SCREECH: the part's engine tag, T_SYN param 15, 4-7); the pages, the CCs and the song
+# names are then FM's; the switch drops the part's motion; undo, a save and a reload keep it all straight.
+wait 300
+turn ALGO 2
+expect part 2
+# a lane on the STAB's Cutoff (slot 0: FM's Mod) and one on a 303's: the switch takes only the STAB's
+lane 4 2 0 0 90
+lane 0 0 0 0 50
+expect lanes 2
+wait 600
+# the chord STAB: TONE, CHORD, ENV, ENGINE
+tap EDIT
+tap EDIT
+tap EDIT
+wait 200
+shot fm_engine.png
+# two detents: FM BELL, then FM CLANG (the knob stays ENGINE: MOD's knob 4)
+turn K4 2
+expect sound4.2.15 5
+expect sound4.2.0 2
+expect sound4.2.1 68
+expect sound4.2.11 110
+expect sound4.2.7 110
+expect lanes 1
+expect laneval0.0.0.0 50
+wait 600
+shot fm_mod.png
+# undo: one step back to CHORD, its sound and its lane
+press HOME
+tap REC
+release HOME
+expect sound4.2.15 1
+expect sound4.2.0 64
+expect lanes 2
+expect laneval4.2.0.0 90
+# redo: FM CLANG again
+press HOME
+tap PLAY
+release HOME
+wait 200
+expect sound4.2.15 5
+expect sound4.2.0 2
+expect lanes 1
+# back on CHORD by the knob, then FM again: the chord's defaults, then the start's values
+turn K4 -4
+expect sound4.2.15 1
+expect sound4.2.0 64
+turn K4 2
+expect sound4.2.15 5
+# FM's pages: TONE (Mod, Fine, Index, Fdbk)
+turn SELECT -3
+turn K1 1
+expect sound4.2.0 3
+turn K3 4
+expect sound4.2.2 >78
+wait 600
+shot fm_tone.png
+listen
+wait 300
+where
+wait 600
+said STAB TONE
+# ENV + a knob: back to the value its start has (CLANG's Fine 68, not BELL's 64)
+turn K2 3
+expect sound4.2.1 >68
+press ENV
+turn K2 1
+release ENV
+expect sound4.2.1 68
+turn SELECT 3
+# it plays (dry, so that a stop leaves no echo)
+param 2 2 1 0
+param 2 2 2 0
+hold 2 57 57 57 57
+param 4 2 8 127
+peakreset
+tap PLAY
+wait 1000
+expect peak_db_min -30
+tap PLAY
+wait 2000
+peakreset
+wait 300
+expect peak_db_max -60
+# MIDI CC on the STAB's channel (4): 16 sets Mod (a list, 0..127 over its 21), 74 does nothing (no filter)
+midi B3 10 7F
+wait 100
+expect sound4.2.0 20
+midi B3 4A 00
+wait 100
+expect sound4.2.0 20
+midi B3 12 20
+wait 100
+expect sound4.2.2 32
+# the PAD: AIR's knob 4
+turn ALGO 2
+expect part 4
+turn SELECT 3
+turn K4 3
+expect sound4.4.15 6
+expect sound4.4.0 1
+expect sound4.4.8 127
+expect sound4.4.14 40
+# its sends stay the part's
+expect sound2.4.1 70
+peakreset
+hold 4 48 48 48 48
+tap PLAY
+wait 2500
+expect peak_db_min -35
+tap PLAY
+wait 3000
+# saved and read back
+wait 1500
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.2.15 5
+expect sound4.2.0 20
+expect sound4.2.2 32
+expect sound4.4.15 6
+expect sound4.4.0 1
+# lanes on FM's Index and IDecay (a slot the chord STAB has no knob on) are kept with the FM voice
+lane 4 2 2 0 70
+lane 4 2 12 0 40
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect lanes 3
+expect laneval4.2.2.0 70
+expect laneval4.2.12.0 40
+peakreset
+tap PLAY
+wait 2000
+expect peak_db_min -35
+tap PLAY
+wait 3000
+# SEL's list: ENGINE, turned there, stays the row under the cursor (BELL -> CLANG -> PAD)
+turn ALGO 2
+expect part 2
+tap EDIT
+tap SEL
+turn SELECT 20
+shot fm_list.png
+turn ALGO 1
+expect sound4.2.15 6
+turn ALGO 1
+expect sound4.2.15 7
+turn ALGO -4
+expect sound4.2.15 1
+turn ALGO 1
+expect sound4.2.15 4
+tap SEL
+# a tag no engine has: the part's chord defaults, its lanes gone
+param 4 2 15 9
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.2.15 1
+expect sound4.2.0 64
+expect sound4.4.15 6
+expect lanes 1
+# FM's tag on the SUB, which has no FM: the SUB's defaults
+param 4 3 15 4
+param 4 3 0 99
+tap SAVE
+wait 1500
+reboot
+wait 300
+expect sound4.3.15 3
+expect sound4.3.0 0
+expect sound4.4.15 6

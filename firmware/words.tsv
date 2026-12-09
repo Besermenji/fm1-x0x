@@ -26,6 +26,12 @@ P.DPTH	pitch depth
 ACCDEC	accent decay
 DRVTYP	drive type
 ENVMOD	envelope mod
+FM	F M
+MOD	modulator
+FDBK	feedback
+IENV	index envelope
+IDECAY	index decay
+CAR	carrier
 RELEAS	release
 DENS	density
 OCTS	octaves

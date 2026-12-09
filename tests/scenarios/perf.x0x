@@ -1,5 +1,5 @@
-# PERF: the performance screen, and PERF TEST (three patterns of its own on the factory sound, the third with
-# every part), which
+# PERF: the performance screen, and PERF TEST (four runs of its own on the factory sound, the third with every
+# part, the fourth that again with the STAB and the PAD on FM), which
 # must put back everything it changed: the patterns, the sound, the tempo, the mutes, the song mode.
 wait 300
 tapkey w0
@@ -29,15 +29,21 @@ expect perftest 0
 expect patptr 0
 wait 7000
 shot p02_running.png
-wait 9000
+# 303S+FM plays the STAB on FM; the project's STAB is on CHORD, so its params stay the chord voice's 12
+wait 6500
 expect perftest 3
+expect synpots2 12
+wait 6500
+expect perftest 4
 expect perfres0 >0
 expect perfres1 >0
 expect perfres2 >0
+expect perfres3 >0
 # one core (the host's default): nothing ran on the second
 expect perfc20 0
 expect perfc21 0
 expect perfc22 0
+expect perfc23 0
 shot p03_results.png
 # everything back
 expect patptr 1
@@ -50,6 +56,9 @@ expect sound4.4.12 40
 expect sound4.4.13 0
 expect sound4.3.0 0
 expect sound4.3.10 0
+# 303S+FM put the STAB and the PAD on FM: back on their chord voices
+expect sound4.2.15 1
+expect sound4.4.15 2
 # run it again and stop it halfway with HOME: everything back as well
 expect view 7
 tap SEL
@@ -72,11 +81,12 @@ expect view 7
 tap SEL
 turn SELECT 1
 tap SEL
-wait 16300
-expect perftest 3
+wait 20300
+expect perftest 4
 # (in ONE 303 the second core only renders an idle 303 B: too little to expect)
 expect perfc21 >0
 expect perfc22 >0
+expect perfc23 >0
 shot p04_two_cores.png
 # and the live page's sixth slot
 tap PLAY

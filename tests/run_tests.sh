@@ -77,11 +77,13 @@ if [ ! -f build/gen/x0x_dsp_tables.h ] || [ tools/gen_dsp_tables.py -nt build/ge
     mkdir -p build/gen && python3 tools/gen_dsp_tables.py build/gen/x0x_dsp_tables.h >/dev/null   # (or its generator changed)
 fi
 # the 303 bit for bit as its golden renders (tests/host/dsp_hash.golden): a speed-up changes no sample
-run dsp-hash sh -c "$CC $W -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/dsp_hash_test tests/host/dsp_hash_test.c firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/sub.c -lm && $OUT/dsp_hash_test tests/host/dsp_hash.golden"
+run dsp-hash sh -c "$CC $W -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/dsp_hash_test tests/host/dsp_hash_test.c firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/fm.c firmware/src/dsp/sub.c -lm && $OUT/dsp_hash_test tests/host/dsp_hash.golden"
 # the STAB: each shape's notes, silence after a release, slides, the same samples in any block sizes
 run stab sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stab_test tests/host/stab_test.c firmware/src/dsp/stab.c -lm && $OUT/stab_test"
 # the PAD, the same voice with a kind: NOISE, DRIFT, RISE
 run pad sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/pad_test tests/host/pad_test.c firmware/src/dsp/stab.c -lm && $OUT/pad_test"
+# the FM engine (dsp/fm.c): the STAB's and the PAD's second
+run fm sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/fm_test tests/host/fm_test.c firmware/src/dsp/fm.c -lm && $OUT/fm_test"
 # the SUB (dsp/sub.c)
 run sub sh -c "$CC -std=c99 -D_DEFAULT_SOURCE -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-function -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/sub_test tests/host/sub_test.c firmware/src/dsp/sub.c -lm && $OUT/sub_test"
 run stereo sh -c "$CC -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stereo_test tests/host/stereo_test.c firmware/src/dsp/master.c firmware/src/dsp/fxbus.c -lm && $OUT/stereo_test"
@@ -135,7 +137,7 @@ run songs python3 tests/host/x0x_song_test.py
 run song-build python3 tests/host/x0x_song_build_test.py
 # the MIDI CC map (engine.c): every CC its pot's own (or an alias), a value out and
 # back in unchanged (after the host build: the engine needs its generated tables)
-ENG_U="$(echo firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/sub.c \
+ENG_U="$(echo firmware/src/dsp/bass303.c firmware/src/dsp/stab.c firmware/src/dsp/fm.c firmware/src/dsp/sub.c \
     firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c \
     firmware/src/seq/pattern.c firmware/src/seq/motion.c firmware/src/app/engine.c)"
 run midicc sh -c "$CC -O2 -ffp-contract=off -std=c99 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -DX0X_HOST \
