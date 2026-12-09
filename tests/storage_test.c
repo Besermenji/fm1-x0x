@@ -93,7 +93,8 @@ int main(void)
     nor[st_sector(OBJ_PROJECT0 + 2, 0) + 8] ^= 0x01;    /* both headers broken */
     nor[st_sector(OBJ_PROJECT0 + 2, 1) + 8] ^= 0x01;
     bad += check("both headers broken -> nothing", st_load(OBJ_PROJECT0 + 2, got, sizeof got) < 0);
-    {   /* X0X map: every object in a data region, none in the sample slots (0xA0000..0xDBFFF), no overlaps */
+    {   /* X0X map: every object in a data region, none in 0xA0000..0xDBFFF (free; the objects never move, so
+         * a saved project loads after an update), no overlaps */
         uint32_t o, p, ok = 1;
         for (o = 0; o < OBJ_NOBJ; o++) {
             uint32_t a0 = st_sector(o, 0), a1 = st_sector(o, 1) + 4096;
@@ -105,7 +106,7 @@ int main(void)
                 if (a0 < st_sector(p, 1) + 4096 && st_sector(p, 0) < a1)
                     ok = 0;
         }
-        bad += check("objects in data regions, clear of the sample slots", (int)ok);
+        bad += check("objects in data regions, where they have always been, no overlaps", (int)ok);
     }
     printf("%s\n", bad ? "STORAGE TEST FAILED" : "storage test passed");
     return bad != 0;

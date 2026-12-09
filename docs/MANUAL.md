@@ -325,7 +325,7 @@ To edit the line by hand, press SEQ. To shape its sound, press EDIT.
 
 ## 7. Patterns
 
-![HOME, pattern P1 at 125 BPM: a row of pattern slots, then a line of steps for each part: 303A, 303B, STAB, SUB and PAD. The PERFORM knobs: TEMPO 125 bpm, SWING 50%, FILTER OFF.](img/screen-home.png "HOME")
+![HOME, pattern P1 at 125 BPM: a row of patterns, then a line of steps for each part: 303A, 303B, STAB, SUB and PAD. The PERFORM knobs: TEMPO 125 bpm, SWING 50%, FILTER OFF.](img/screen-home.png "HOME")
 
 There are 32 patterns. A pattern holds each part's steps, length and rate, and any knob motion,
 p-locks and probabilities. Sounds, effects and master settings aren't part of a pattern, so they

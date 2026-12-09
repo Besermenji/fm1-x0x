@@ -15,7 +15,6 @@
  *   spin ENC N                   N detents at once (1 ms), exactly N (no knob acceleration)
  *   master N                     MASTER pot 0..4096
  *   param T V I VALUE            a sound pot (engine.h target, voice, index), as its knob would
- *   slotimg K F.hdr F.bin       user sample slot K (0..2) from tools/fm1_sample_upload.py build's image
  *   midi B0 B1 B2                incoming USB MIDI message (hex bytes)
  *   wav FILE | wavstop           start / stop recording the output
  *   click on|off                 a metronome in the recording only (not in the output the tests check): a beat's
@@ -251,40 +250,6 @@ int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max)
         n = (int)max;
     memcpy(dst, store_prev[obj], (size_t)n);
     return n;
-}
-
-/* the user sample slots (a sample voice will play them): a slot image exactly as tools/fm1_sample_upload.py
- * writes it (slotimg), read by the firmware's own slots.c, so what the upload tool writes is what the firmware
- * parses */
-static uint8_t slot_img[3][0x14000];
-#define SMP_USER_XIP(k) ((const uint8_t *)slot_img[k])
-static uint32_t st_crc32(const void *p, uint32_t n)
-{
-    const uint8_t *b = p;
-    uint32_t c = 0xFFFFFFFFu, k;
-    while (n--) {
-        c ^= *b++;
-        for (k = 0; k < 8; k++)
-            c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-    }
-    return ~c;
-}
-#include "../firmware/src/app/slots.c"
-
-int plat_slot_zones(int k) { return (k >= 0 && k < PLAT_NSLOTS) ? usr_nz[k] : 0; }
-const uint8_t *plat_slot(int k, int z, uint32_t *ns, uint32_t *rate, char name[9])
-{
-    const smp_user_hdr_t *h;                           /* plat_fm1.c's plat_slot, verbatim */
-    uint32_t i;
-    if (k < 0 || k >= PLAT_NSLOTS || z < 0 || z >= usr_nz[k])
-        return 0;
-    h = (const smp_user_hdr_t *)smp_user_xip((uint32_t)k);
-    for (i = 0; i < 8u; i++)
-        name[i] = h->name[i] >= 32 && h->name[i] < 127 ? h->name[i] : 0;
-    name[8] = 0;
-    *ns = h->zone[z].n;
-    *rate = (h->zone[z].rate * 44100u + 32768u) >> 16;
-    return smp_user_xip((uint32_t)k) + SMP_USER_DATA + h->zone[z].off;
 }
 
 static uint32_t cpu_pct, cpu_peak;
@@ -1460,30 +1425,7 @@ int main(int argc, char **argv)
             run_ms(1);
         } else if (!strcmp(cmd, "master"))
             master = (uint32_t)atoi(a);
-        else if (!strcmp(cmd, "slotimg")) {          /* slotimg K FILE.hdr FILE.bin: as uploaded */
-            int k = atoi(a);
-            FILE *fh = fopen(b, "rb"), *fd = fopen(c, "rb");
-            size_t nh, nd;
-            if (!fh || !fd || k < 0 || k > 2) {
-                printf("line %d: cannot read the slot image\n", lineno);
-                return 2;
-            }
-            memset(slot_img[k], 0xFF, sizeof slot_img[k]);       /* erased flash */
-            nh = fread(slot_img[k], 1, sizeof(smp_user_hdr_t), fh);   /* SMP_END writes the header, */
-            nd = fread(slot_img[k] + SMP_USER_DATA, 1, sizeof slot_img[k] - SMP_USER_DATA, fd);   /* SMP_WRITE the data */
-            fclose(fh);
-            fclose(fd);
-            (void)nh;
-            {
-                const smp_user_hdr_t *h = (const smp_user_hdr_t *)slot_img[k];
-                if (st_crc32(slot_img[k] + SMP_USER_DATA, h->data_len) != h->crc || nd < h->data_len) {
-                    printf("line %d: slot image CRC mismatch (the device would refuse it)\n", lineno);
-                    return 2;
-                }
-            }
-            smp_user_scan((uint32_t)k);
-            printf("  slot %d: %d zone(s) from the image\n", k, usr_nz[k]);
-        } else if (!strcmp(cmd, "midiclear")) {
+        else if (!strcmp(cmd, "midiclear")) {
             cc_last_clear();
         } else if (!strcmp(cmd, "midirate")) {
             midi_rate = (uint32_t)atoi(a);

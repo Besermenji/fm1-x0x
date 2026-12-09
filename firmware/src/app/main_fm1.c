@@ -383,7 +383,7 @@ static void backup_service(uint32_t req)
 static void fm1_main(void)
 {
     int32_t knob = 512 * 16;
-    uint32_t last_frame = 0, k;
+    uint32_t last_frame = 0;
     {
         uint32_t f = irq_save();
         fm1_vdc14_raise(7);                         /* M-VAVE's own supplies before anything loads them: */
@@ -394,9 +394,10 @@ static void fm1_main(void)
         irq_restore(f);
         if (flash_ok) {
             rs_boot();                              /* a restore's commit cut short by a power loss: finished */
-            fl_plain_window_init();                 /* user sample slots read as plaintext through XIP */
-            for (k = 0; k < SMP_USER_SLOTS; k++)
-                smp_user_scan(k);
+            /* the data area (0x93000..) as a plaintext XIP window. Nothing reads it through XIP since the
+             * sample uploads went (1.7); kept so the boot sets the flash controller as every release has, and
+             * so a later XIP reader of the data area reads it plain */
+            fl_plain_window_init();
             ota_boot_cleanup();
         }
     }
