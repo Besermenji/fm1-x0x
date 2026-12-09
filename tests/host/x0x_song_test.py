@@ -189,8 +189,8 @@ refused("sound STAB Shape Dorian\n", 1, "or a label", sim=True)
 pad = xs.parse("sound PAD Rise 8\nsound PAD Drift 40\nsound PAD Noise 90\nsound PAD Shape Sus4\n", "pad.x0s")
 out = xs.run(pad, ["dumpsound PAD"])
 got = dict(re.findall(r"^sound PAD (\S+) (\S+)$", out, re.M))
-check(len(got) == 19 and got.get("Rise") == "8" and got.get("Drift") == "40" and got.get("Noise") == "90"
-      and got.get("Shape") == "Sus4", f"PAD Rise 8, Drift 40 read back: 15 knobs and the mixer's 4 ({len(got)})")
+check(len(got) == 20 and got.get("Engine") == "Chord" and got.get("Rise") == "8" and got.get("Drift") == "40" and got.get("Noise") == "90"
+      and got.get("Shape") == "Sus4", f"PAD Rise 8, Drift 40 read back: Engine, 15 knobs and the mixer's 4 ({len(got)})")
 back = xs.parse("".join(f"sound PAD {k} {v}\n" for k, v in got.items()), "back.x0s")
 check(dict(re.findall(r"^sound PAD (\S+) (\S+)$", xs.run(back, ["dumpsound PAD"]), re.M)) == got,
       "dumpsound PAD round trips")
@@ -208,6 +208,23 @@ back = xs.parse("".join(f"sound SUB {k} {v}\n" for k, v in got.items()), "back.x
 check(dict(re.findall(r"^sound SUB (\S+) (\S+)$", xs.run(back, ["dumpsound SUB"]), re.M)) == got,
       "dumpsound SUB round trips")
 refused("sound SUB Shape m7\n", 1, "no param 'Shape'", sim=True)
+
+# ENGINE (the STAB's and the PAD's): applied before the part's other params wherever the file names it, printed first
+fm = xs.parse("sound STAB Mod 3.14\nsound PAD Level 80\nsound STAB Engine Clang\nsound STAB Index 99\n", "fm.x0s")
+check([c for c, _ in fm.script][0] == "sound STAB Engine Clang", "an Engine line is applied before its part's params")
+out = xs.run(fm, ["dumpsound STAB"])
+got = dict(re.findall(r"^sound STAB (\S+) (\S+)$", out, re.M))
+check(next(iter(got)) == "Engine" and got["Engine"] == "Clang" and got["Mod"] == "3.14" and got["Index"] == "99"
+      and got["Fine"] == "68" and "Cutoff" not in got and len(got) == 20,
+      f"STAB on FM CLANG: Engine first, FM's 15 knobs and the mixer's 4 ({len(got)})")
+back = xs.parse("".join(f"sound STAB {k} {v}\n" for k, v in got.items()), "back.x0s")
+check(dict(re.findall(r"^sound STAB (\S+) (\S+)$", xs.run(back, ["dumpsound STAB"]), re.M)) == got,
+      "dumpsound of an FM STAB round trips")
+check(xs.song_text(fm).splitlines()[0] == "sound STAB Engine Clang", "the canonical song names Engine first")
+refused("sound STAB Engine Bell\nsound STAB Mod 3\nsound STAB Engine Chord\n", 3, "STAB has an Engine line already")
+refused("sound SUB Engine Bell\n", 1, "only the STAB and the PAD", sim=True)
+refused("sound PAD Engine Organ\n", 1, "is not Chord", sim=True)
+refused("sound STAB Engine Bell\nsound STAB Cutoff 9\n", 2, "no param 'Cutoff'", sim=True)
 
 # the simulator refuses the same on its own (its message names its line)
 for cmd, why in [("pattern 33", "pattern N"), ('steps 303A "C2 H2"', "bad step"), ('steps SUB "C9"', "range"),

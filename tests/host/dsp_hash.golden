@@ -26,3 +26,9 @@ sub_sine c392a45231991c18
 sub_reese_sweep ff3cf04f339983d7
 sub_mid_blk1 b7860998a5d5cb8e
 sub_swept_blk256 2955b3724fbe5c50
+fm_bell 50a81f151f78a44e
+fm_clang_blk37 a4e8b465732bed53
+fm_pad_held 1838ea5e8b887b38
+fm_screech_sweep 8e2783f54fbf2d74
+fm_blk1 01ea7a3918fbfd98
+fm_held4 a87efada657515fb

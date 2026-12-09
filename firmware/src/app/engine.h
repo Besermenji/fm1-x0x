@@ -7,8 +7,8 @@
  * Parameters are addressed as (target, voice, index) -> pot value, the same triple
  * the UI pages, the project file and the command queue use:
  *   T_303           voice = 0 / 1 (303 A / B)
- *   T_SYN           voice = a part with its own voice: 2 STAB and 4 PAD (both stab.h), 3 SUB (sub.h).
- *                   16 params a voice, the last its engine's tag (SYN_TAG)
+ *   T_SYN           voice = a part with its own voice: 2 STAB and 4 PAD (both stab.h, or FM: fm.h), 3 SUB (sub.h).
+ *                   16 params a voice, the last its engine's tag (SYN_TAG): the params are that engine's
  *   T_FX            fxbus.h params (reverb, delay, master drive / comp), 16 a voice: param k is voice
  *                   k / 16, index k % 16 (voice 0: the first 16; voice 1: TAPE, and those added since)
  *   T_MIX           voice = part 0..4: Level, Rev send, Dly send, Pan
@@ -33,6 +33,10 @@ enum { MX_LEVEL, MX_REV, MX_DLY, MX_PAN, MX_NPARAMS };
 #define SYN_TAG_STAB 1u
 #define SYN_TAG_PAD 2u
 #define SYN_TAG_SUB 3u
+#define SYN_TAG_FM0 4u                 /* the STAB's and the PAD's FM engine (fm.h), 4-7: also which factory start
+                                        * it came from (fm.h FM_BELL + tag - SYN_TAG_FM0) */
+#define SYN_TAG_FM_N 4u
+#define SYN_TAG_IS_FM(t) ((unsigned)(t) - SYN_TAG_FM0 < SYN_TAG_FM_N)
 #define FX_VOICE(k) ((k) / NPARAMS_MAX)   /* T_FX's voice and index of fxbus.h's parameter k */
 #define FX_INDEX(k) ((k) % NPARAMS_MAX)
 
@@ -82,6 +86,11 @@ void engine_out_loud(int on);          /* 1: the output at the codec's full scal
 void engine_usb_full(int on);          /* 1: engine_render at full level, engine_volume the MASTER knob after */
 void engine_volume(int32_t *out_lr, uint32_t n);   /* ISR, after engine_render (and the USB tap) */
 void engine_apply_sound(const sound_t *s);                  /* queue every value (load, init) */
+void engine_apply_voice(const sound_t *s, int part);         /* a T_SYN voice's: its tag first, then its pots */
+/* a STAB's or PAD's engine: tag SYN_TAG_STAB / SYN_TAG_PAD (the part's chord voice) or SYN_TAG_FM0.. (FM, from that
+ * start). Writes the tag and that engine's values (the start's, or the chord defaults) into s; 0 if the part
+ * has no such engine. The caller applies them (engine_apply_voice) */
+int engine_syn_engine(sound_t *s, int part, unsigned tag);
 void engine_sound_defaults(sound_t *s);                     /* each engine's power-on values */
 uint32_t engine_sound_check(sound_t *s);                    /* a loaded sound: each T_SYN voice its engine's;
                                                              * returns the voices reset (bit = part) */

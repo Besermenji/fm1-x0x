@@ -140,8 +140,8 @@ wait 5000
 midi C9 71 00
 wait 100
 expect cue 0
-wait 6000
-expect perftest 3
+wait 10000
+expect perftest 4
 expect patptr 1
 expect pattern 3
 tap HOME

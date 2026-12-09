@@ -37,6 +37,7 @@ PARTS = ("303A", "303B", "STAB", "SUB", "PAD")
 RATES = ("1/16", "1/16T", "1/32", "1/8T")
 NPAT, NPC, NSONG, MAXSTEPS = 32, 128, 192, 64
 NOTE_MIN, NOTE_MAX = 12, 108            # C0 .. C8
+MIXER_NAMES = ("LEVEL", "REV", "DLY", "PAN")      # a part's mixer params, as dumpsound prints them
 MAXBARS = 128                           # a render's length
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 LETTER_SEMI = {"A": 9, "B": 11, "C": 0, "D": 2, "E": 4, "F": 5, "G": 7}
@@ -184,8 +185,17 @@ def parse(text, name="song"):
             if len(w) != 4:
                 bad(at, "sound PART NAME VALUE")
             p = part(at, w[1])
+            if w[2].lower() == "engine":
+                had = next((a for q, nm, _, a in sg.sounds if q == p and nm.lower() == "engine"), None)
+                if had is not None:
+                    bad(at, f"{p} has an Engine line already (line {had})")
             sg.sounds.append((p, w[2], w[3], at))
             emit(f"sound {p} {w[2]} {w[3]}", at)
+            if w[2].lower() == "engine":            # it sets the part's whole sound: applied before the part's
+                cmd = sg.script.pop()               # other params, wherever the file names it
+                first = next((i for i, (c, _) in enumerate(sg.script)
+                              if c.split()[:2] == ["sound", p] and c.split()[2].lower() != "engine"), len(sg.script))
+                sg.script.insert(first, cmd)
         elif k == "pattern":
             if len(w) != 2:
                 bad(at, "pattern N")
@@ -446,7 +456,10 @@ def dump(x0b=None, sg=None):
 def diff(proj, base):
     """The Song that makes BASE into PROJ."""
     sg = Song(tempo=proj.tempo if proj.tempo != base.tempo else None)
-    sg.sounds = [(p, k, v, 0) for p in PARTS for k, v in proj.sounds[p].items() if base.sounds[p].get(k) != v]
+    # another engine on the STAB or the PAD sets its whole sound, so then every one of its knobs is named
+    other = {p for p in PARTS if proj.sounds[p].get("Engine") != base.sounds[p].get("Engine")}
+    sg.sounds = [(p, k, v, 0) for p in PARTS for k, v in proj.sounds[p].items()
+                 if base.sounds[p].get(k) != v or (p in other and k not in MIXER_NAMES)]
     for n in range(1, NPAT + 1):
         for p in PARTS:
             (chart, rate, tr), (b_chart, b_rate, b_tr) = proj.lines[n][p], base.lines[n][p]
@@ -470,7 +483,7 @@ def song_text(sg):
     song's rows, the PCs."""
     out = [f"tempo {sg.tempo:g}"] if sg.tempo is not None else []
     sounds = {(PARTS.index(p), k.lower()): f"sound {p} {k} {v}" for p, k, v, _ in sg.sounds}  # (the last wins)
-    out += [sounds[k] for k in sorted(sounds)]
+    out += [sounds[k] for k in sorted(sounds, key=lambda k: (k[0], k[1] != "engine", k[1]))]  # (Engine first)
     for n in sorted(sg.patterns):
         out += ["", f"pattern {n}"]
         for p in (p for p in PARTS if p in sg.patterns[n]):
@@ -796,8 +809,11 @@ def sound_set(path, part, name, value):
     st = _statements(rows)
     same = [i for i, k, w, _ in st if k == "sound" and len(w) > 2 and w[1].upper() == p
             and w[2].lower() == name.lower()]
+    part_first = [i for i, k, w, _ in st if k == "sound" and len(w) > 2 and w[1].upper() == p]
     if same:
         _replace(rows, same[-1], 3, value)
+    elif name.lower() == "engine" and part_first:       # before the part's other params
+        _insert(rows, part_first[0], [_indent(rows, part_first[0]) + f"sound {p} {name} {value}"], nl)
     else:
         after = [i for i, k, _, _ in st if k == "sound"] or [i for i, k, _, _ in st if k == "tempo"]
         if after:

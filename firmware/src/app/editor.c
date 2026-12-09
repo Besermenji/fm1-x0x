@@ -156,6 +156,11 @@ static int ed_debug(uint32_t cmd, const uint8_t *a, uint32_t na)
                 ed_b(perf.res_peak[i]);
             }
             ed_b(plat_sysvdd_level);
+            for (; i < PT_NTEST; i++) {             /* (the tests added since: after the rest) */
+                ed_b(perf.res_load[i]);
+                ed_b(perf.res_load[i] >> 7);
+                ed_b(perf.res_peak[i]);
+            }
             return 1;
         }
         set_view(V_PERF);

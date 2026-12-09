@@ -15,6 +15,7 @@
 #include "../dsp/master.h"
 #include "../dsp/bass303.h"                    /* BASS303_* (the 303's pages) */
 #include "../dsp/stab.h"                       /* STAB_*, PAD_* (the STAB's and the PAD's pages) */
+#include "../dsp/fm.h"                         /* FM_* (their FM engine's) */
 #include "../dsp/sub.h"                        /* SUB_* (the SUB's pages) */
 #include "undo.c"
 
@@ -92,7 +93,9 @@ static int32_t enc(int role)
 }
 
 /* PERF (the performance screen and its test; see "performance" below) */
-enum { PT_IDLE = -1, PT_DONE = 3 };
+#define PT_NTEST 4                     /* ONE 303, BOTH 303S, 303S+SYN, 303S+FM */
+#define PT_PAT(k) ((k) < 3 ? (k) : 2)  /* the test's pattern: 303S+FM plays 303S+SYN's line */
+enum { PT_IDLE = -1, PT_DONE = PT_NTEST };
 static struct {
     uint32_t t_ms, ticks, cyc, frames, prof[ENG_PROF_N], st[3];
     uint16_t mhz10;                    /* the CPU clock x 10; 0 = not known (no cycle counter) */
@@ -103,12 +106,12 @@ static struct {
     uint8_t c2_peak;                   /* and its heaviest block, % */
     uint16_t cps;                      /* the render's cycles per sample (cycle counter only) */
     uint8_t stall[3];                  /* fetch / read / write stall cycles, % */
-    int8_t test, phase;                /* test: PT_IDLE, a scenario 0..2, PT_DONE (when phase is 4);
+    int8_t test, phase;                /* test: PT_IDLE, a scenario 0..PT_NTEST-1, PT_DONE (when phase is 4);
                                         * phase: 0 stop, 1 settle, 2 measure, 3 put back, 4 done */
     uint32_t test_t0;
-    uint16_t res_load[3], res_cps[3];  /* per scenario: the render's share x 10, cycles per sample */
-    uint16_t res_c2[3];                /* the second core's share x 10 */
-    uint8_t res_peak[3], res_c2_peak[3];
+    uint16_t res_load[PT_NTEST], res_cps[PT_NTEST];   /* per scenario: the render's share x 10, cycles per sample */
+    uint16_t res_c2[PT_NTEST];         /* the second core's share x 10 */
+    uint8_t res_peak[PT_NTEST], res_c2_peak[PT_NTEST];
     pattern_t *pat;                    /* what the test changes, to put back */
     uint8_t ppat[NTRACKS], song_on, ca, cb;
     uint32_t mute;
@@ -185,7 +188,8 @@ static void warn(const char *a, const char *b) { say_as(a, b, ANN_NOW | ANN_KEEP
 /* =============================================================== param refs === */
 enum { R_NONE, R_ENG, R_SWING, R_BLEN, R_BRATE, R_BDIR, R_BTRANS, R_GEN, R_TEMPO, R_CLKOUT, R_NOTEOUT, R_PALETTE, R_KEYLED, R_KEYSOUND, R_AUTOSAVE, R_ACT, R_SBAR, R_SPAT,
        R_SLEN, R_STALLS, R_HDR, R_TAPE, R_MIDICH, R_OUTLOUD, R_SREP, R_BATT, R_USBFULL, R_FREEPLAY, R_CORES, R_CCOUT,
-       R_MIXCH, R_PCCH, R_PCSEL, R_PCPAT };   /* R_TAPE: FX's one-knob TAPE (DIGI .. worn tape) */          /* R_HDR: a list's section header (a = its group), never selected */
+       R_MIXCH, R_PCCH, R_PCSEL, R_PCPAT, R_SYNENG };   /* R_TAPE: FX's one-knob TAPE (DIGI .. worn tape) */
+/* R_SYNENG: the ENGINE of part a (the STAB or the PAD): its chord voice or FM from one of its starts */          /* R_HDR: a list's section header (a = its group), never selected */
 typedef struct { uint8_t kind, a, b, c; } pref_t;
 #define PR(k, a, b, c) ((pref_t){(k), (a), (b), (c)})
 #define NONE PR(R_NONE, 0, 0, 0)
@@ -242,6 +246,9 @@ static const x0x_param_t PCSEL_P = {"PC", NPC - 1, 0, 0};           /* the PC MA
 static const x0x_param_t PCPAT_P = {"PATTERN", NPAT, 0, 0};         /* its pattern: 0 = none ("-"), 1-32 */
 static uint8_t pc_sel X0X_POOL;        /* PC MAP: the PC shown, the last one received on PC IN CH */
 static const x0x_param_t FREEPLAY_P = {"FREE PLAY", 1, 0, ONOFF_N};
+static const char *const SYNENG_N[] = {"CHORD", "FM BELL", "FM CLANG", "FM PAD", "FM SCREECH"};   /* tag 1/2, 4-7 */
+static const x0x_param_t SYNENG_P = {"ENGINE", SYN_TAG_FM_N, 0, SYNENG_N};
+typedef char syneng_fits[(sizeof SYNENG_N / sizeof SYNENG_N[0] == SYN_TAG_FM_N + 1 && FM_NSTARTS == SYN_TAG_FM_N) ? 1 : -1];
 static const x0x_param_t SREP_P = {"REPEAT", 7, 0, 0};    /* the bar plays 1-8 times */
 static const char *const BATT_N[] = {"EMPTY", "1/3", "2/3", "FULL", "USB POWER", "..."};
 static const x0x_param_t BATT_P = {"BATTERY", 5, 0, BATT_N};   /* read only (plat_battery) */
@@ -304,6 +311,7 @@ static const x0x_param_t *pref_desc(pref_t r)
     case R_PCSEL: return &PCSEL_P;
     case R_PCPAT: return &PCPAT_P;
     case R_FREEPLAY: return &FREEPLAY_P;
+    case R_SYNENG: return &SYNENG_P;
     case R_SREP: return &SREP_P;
     case R_BATT: return &BATT_P;
     case R_SLEN: return &SONG_P[NTRACKS];
@@ -362,6 +370,10 @@ static int pref_get(pref_t r)
     case R_PCSEL: return pc_sel;
     case R_PCPAT: return proj.pc_map[pc_sel % NPC] <= NPAT ? proj.pc_map[pc_sel % NPC] : 0;
     case R_FREEPLAY: return ui.freeplay[r.a];
+    case R_SYNENG: {
+        const unsigned tag = proj.sound.v[T_SYN][r.a % NPARTS][SYN_TAG];
+        return SYN_TAG_IS_FM(tag) ? (int)(tag - SYN_TAG_FM0) + 1 : 0;
+    }
     case R_SREP: return ui.song_sel < song()->len ? song()->bar[ui.song_sel].mute >> 5 : 0;
     case R_BATT: return plat_battery() < 0 ? 5 : plat_battery();
     case R_SLEN: return song()->len;
@@ -369,6 +381,34 @@ static int pref_get(pref_t r)
     case R_TAPE: return proj.sound.v[T_FX][1][0];       /* (fxbus's FX_DL_TAPE, which plays nothing) */
     default: return 0;
     }
+}
+
+/* the STAB's or PAD's ENGINE turned: the tag and that engine's sound (a start's, or the chord defaults), its
+ * T_SYN lanes gone in every pattern (their slots would mean other knobs), and all of it to the engine. Undo
+ * takes the bytes back in one step (undo_changed re-applies the voice) */
+static void syn_engine_set(int part, unsigned tag)
+{
+    int k;
+    if (!engine_syn_engine(&proj.sound, part, tag))
+        return;
+    for (k = 0; k < NLANE; k++) {
+        const lane_t *l = &proj.arr.lane[k];
+        if (l->used && l->part == part && l->t == T_SYN && l->v == part)
+            motion_clear(proj.arr.lane, k);
+    }
+    engine_apply_voice(&proj.sound, part);
+}
+
+/* the value ENV + knob goes back to: the power-on one, or on an FM part its start's (fm.h) */
+static int pref_def(pref_t r)
+{
+    const x0x_param_t *d = pref_desc(r);
+    if (r.kind == R_ENG && r.a == T_SYN && r.c < FM_NPARAMS) {
+        const unsigned tag = proj.sound.v[T_SYN][r.b][SYN_TAG];
+        if (SYN_TAG_IS_FM(tag))
+            return fm_start_pots((int)(tag - SYN_TAG_FM0))[r.c];
+    }
+    return d ? d->def : 0;
 }
 
 static void pref_set(pref_t r, int v)
@@ -382,6 +422,8 @@ static void pref_set(pref_t r, int v)
         pc_sel = (uint8_t)v;
         return;
     }
+    if (r.kind == R_SYNENG && v == pref_get(r))
+        return;                                       /* (the engine it has: its sound stays as it is) */
     mark_dirty();
     switch (r.kind) {
     case R_ENG:
@@ -437,6 +479,9 @@ static void pref_set(pref_t r, int v)
     case R_MIXCH: proj.set.mix_ch = (uint8_t)(v ? v : 17); project_apply_cc(); break;
     case R_PCCH: proj.set.pc_ch = (uint8_t)v; project_apply_pc(); break;
     case R_PCPAT: proj.pc_map[pc_sel % NPC] = (uint8_t)v; break;
+    case R_SYNENG:
+        syn_engine_set(r.a, v ? SYN_TAG_FM0 + (unsigned)v - 1u : r.a == PART_STAB ? SYN_TAG_STAB : SYN_TAG_PAD);
+        break;
     case R_FREEPLAY:
         ui.freeplay[r.a] = (uint8_t)v;
         if (!v && kbd_held_note[r.a]) {                /* a key still down: let it go */
@@ -748,6 +793,17 @@ static void build_pages(void)
                      PR(R_ENG, T_SYN, b, SUB_DRIVE), PR(R_ENG, T_SYN, b, SUB_VOLUME));
             break;
         }
+        if ((ui.part == PART_STAB || ui.part == PART_PAD) && SYN_TAG_IS_FM(proj.sound.v[T_SYN][b][SYN_TAG])) {
+            add_page("TONE", PR(R_ENG, T_SYN, b, FM_MOD), PR(R_ENG, T_SYN, b, FM_FINE),   /* FM (fm.h): */
+                     PR(R_ENG, T_SYN, b, FM_INDEX), PR(R_ENG, T_SYN, b, FM_FDBK));     /* 4-10 as the chord's */
+            add_page("CHORD", PR(R_ENG, T_SYN, b, FM_SHAPE), PR(R_ENG, T_SYN, b, FM_ATTACK),
+                     PR(R_ENG, T_SYN, b, FM_DECAY), PR(R_ENG, T_SYN, b, FM_VOLUME));
+            add_page("ENV", PR(R_ENG, T_SYN, b, FM_SUSTAIN), PR(R_ENG, T_SYN, b, FM_RELEASE),
+                     PR(R_ENG, T_SYN, b, FM_DETUNE), PR(R_ENG, T_SYN, b, FM_IENV));
+            add_page("MOD", PR(R_ENG, T_SYN, b, FM_IDECAY), PR(R_ENG, T_SYN, b, FM_CAR),
+                     PR(R_ENG, T_SYN, b, FM_DRIFT), PR(R_SYNENG, b, 0, 0));
+            break;
+        }
         if (ui.part == PART_STAB || ui.part == PART_PAD) {   /* the same voice (stab.h) */
             add_page("TONE", PR(R_ENG, T_SYN, b, STAB_CUTOFF), PR(R_ENG, T_SYN, b, STAB_RESO),
                      PR(R_ENG, T_SYN, b, STAB_ENVMOD), PR(R_ENG, T_SYN, b, STAB_FDECAY));
@@ -757,7 +813,9 @@ static void build_pages(void)
                      PR(R_ENG, T_SYN, b, STAB_DETUNE), PR(R_ENG, T_SYN, b, STAB_DRIVE));
             if (ui.part == PART_PAD)
                 add_page("AIR", PR(R_ENG, T_SYN, b, PAD_DRIFT), PR(R_ENG, T_SYN, b, PAD_NOISE),
-                         PR(R_ENG, T_SYN, b, PAD_RISE), NONE);
+                         PR(R_ENG, T_SYN, b, PAD_RISE), PR(R_SYNENG, b, 0, 0));
+            else                                         /* (knob 4, as on AIR and FM's MOD: it stays */
+                add_page("ENGINE", NONE, NONE, NONE, PR(R_SYNENG, b, 0, 0));   /* under the hand) */
             break;
         }
         add_page("TONE", PR(R_ENG, T_303, b, BASS303_CUTOFF), PR(R_ENG, T_303, b, BASS303_RESO),
@@ -1148,6 +1206,7 @@ typedef char undo_region_fits[(sizeof(project_t) - UNDO_OFF <= 65535u) ? 1 : -1]
 static undo_t undo X0X_POOL;
 static uint8_t undo_shadow[sizeof(project_t) - UNDO_OFF] X0X_POOL;
 static uint8_t undo_lanes;             /* the last undo / redo touched the knob motion */
+static uint8_t undo_voices;            /* and these parts' T_SYN voices (bit = part): applied whole, tag first */
 
 static void undo_start(void) { undo_init(&undo, (uint8_t *)&proj + UNDO_OFF, undo_shadow, sizeof undo_shadow); }
 
@@ -1170,7 +1229,9 @@ static void undo_changed(uint32_t off, uint32_t len)
         if (k >= s0 && k < s1) {
             uint32_t x = k - s0, t = x / (NVOICES_MAX * NPARAMS_MAX), v = (x / NPARAMS_MAX) % NVOICES_MAX,
                      i = x % NPARAMS_MAX;
-            if ((int)v < engine_nvoices((int)t) && (int)i < engine_nparams((int)t, (int)v))
+            if (t == T_SYN && v < NPARTS)
+                undo_voices |= (uint8_t)(1u << v);    /* (its engine may have changed: the tag goes first) */
+            else if ((int)v < engine_nvoices((int)t) && (int)i < engine_nparams((int)t, (int)v))
                 engine_set((int)t, (int)v, (int)i, proj.sound.v[t][v][i]);
         } else if (k >= l0 && k < m0) {
             undo_lanes = 1;
@@ -1208,18 +1269,24 @@ static void undo_name(uint32_t lo, uint32_t hi, char *t)
 static void do_undo(int redo)
 {
     uint32_t lo, hi;
+    int k;
     char t[24];
     undo_commit(&undo);                              /* what was just done is a step too */
-    undo_lanes = 0;
+    undo_lanes = undo_voices = 0;
     if (!(redo ? undo_redo : undo_undo)(&undo, undo_changed, &lo, &hi)) {
         say(redo ? "NOTHING TO REDO" : "NOTHING TO UNDO", 0);
         return;
     }
+    for (k = 0; k < NPARTS; k++)
+        if (undo_voices & (1u << k))
+            engine_apply_voice(&proj.sound, k);
     if (undo_lanes)
         engine_motion_reset();
     if (ui.song_sel > song()->len)
         ui.song_sel = song()->len;
     build_pages();
+    if (undo_voices)
+        refresh_list();                              /* (an engine may be back: its rows) */
     mark_dirty();
     cc_snapshot();                                   /* a controller's rings: the values as they are now */
     undo_name(lo, hi, t);
@@ -1252,10 +1319,10 @@ static void save_project(void)
 /* PERF: what the FM-1 measures of itself, a window a second: the clock (the core's cycle counter
  * against the 24 MHz timer), the audio load and its peak, dropouts, stall cycles (when switched on),
  * and each stage's share of the CPU (the engine times them: engine.h ENG_PROF_N). PERF TEST plays
- * three patterns of its own (one 303, both, every part, dense) on the factory
- * sound, 1 s to settle and 3 s measured each, and keeps the table; then it puts back the project's
+ * three patterns of its own (one 303, both, every part, dense) on the factory sound, and the last again
+ * with the STAB and the PAD on FM, 1 s to settle and 3 s measured each, and keeps the table; then it puts back the project's
  * patterns, sound, tempo, mutes, chain and song mode. The project itself is never written. */
-static const char *const PT_N[3] = {"ONE 303", "BOTH 303S", "303S+SYN"};
+static const char *const PT_N[PT_NTEST] = {"ONE 303", "BOTH 303S", "303S+SYN", "303S+FM"};
 static pattern_t perf_bench[3] X0X_POOL;
 static sound_t perf_snd X0X_POOL;
 
@@ -1359,7 +1426,7 @@ static void perf_test_start(void)
         seq_stop(&seq);
     perf.test = 0;
     perf.phase = 0;
-    for (p = 0; p < 3; p++)
+    for (p = 0; p < PT_NTEST; p++)
         perf.res_load[p] = perf.res_cps[p] = perf.res_c2[p] = perf.res_peak[p] = perf.res_c2_peak[p] = 0;
 }
 
@@ -1369,6 +1436,22 @@ static void perf_test_abort(void)
     perf.phase = 3;
     perf.test = 0;
     say("PERF TEST STOPPED", 0);
+}
+
+/* 303S+FM's sound: 303S+SYN's, the STAB and the PAD on FM chords at their busiest (four pairs, held, feedback on;
+ * the PAD drifting) */
+static void perf_fm_sound(void)
+{
+    static const uint8_t P[2] = {PART_STAB, PART_PAD};
+    int k;
+    for (k = 0; k < 2; k++) {
+        engine_syn_engine(&perf_snd, P[k], SYN_TAG_FM0 + FM_BELL);
+        perf_snd.v[T_SYN][P[k]][FM_SHAPE] = STAB_M7;
+        perf_snd.v[T_SYN][P[k]][FM_SUSTAIN] = 127;
+        perf_snd.v[T_SYN][P[k]][FM_FDBK] = 100;
+        perf_snd.v[T_SYN][P[k]][FM_DRIFT] = k ? 127 : 0;
+        engine_apply_voice(&perf_snd, P[k]);
+    }
 }
 
 /* the test, one step a frame (the main loop): the transport changes take a block to land */
@@ -1413,7 +1496,7 @@ static void perf_test_tick(void)
             perf_test_abort();
             return;
         }
-        if (now - perf.test_t0 >= 1000u && seq.ppat[TRK_BAR] == perf.test) {
+        if (now - perf.test_t0 >= 1000u && seq.ppat[TRK_BAR] == PT_PAT(perf.test)) {
             perf_window(1);
             perf.phase = 2;
             perf.test_t0 = now;
@@ -1435,8 +1518,11 @@ static void perf_test_tick(void)
             perf.res_cps[perf.test] = perf.cps;
             perf.res_c2[perf.test] = perf.c2_load;
             perf.res_c2_peak[perf.test] = perf.c2_peak;
-            if (++perf.test < 3) {
-                seq_cue(&seq, perf.test);
+            if (++perf.test < PT_NTEST) {
+                if (PT_PAT(perf.test) == perf.test)
+                    seq_cue(&seq, perf.test);
+                else
+                    perf_fm_sound();                  /* 303S+FM: the same line, the STAB and the PAD on FM */
                 perf.phase = 1;
                 perf.test_t0 = now;
             } else {
@@ -1450,7 +1536,7 @@ static void perf_test_tick(void)
             return;
         perf_restore();
         perf.phase = 4;
-        if (perf.test == 3) {
+        if (perf.test == PT_NTEST) {
             perf.test = PT_DONE;
             say("PERF TEST DONE", 0);
         } else {
@@ -1537,7 +1623,7 @@ static void run_action(int act, int arg)
     case ACT_PERF_TEST:
         ui.overlay = O_NONE;                          /* the table is under the list */
         perf_test_start();
-        say("PERF TEST: 15 SECONDS", 0);
+        say("PERF TEST: 20 SECONDS", 0);
         break;
     case ACT_ABOUT:
         q = put_s(t, "X0X " X0X_VERSION "  MEM ");
@@ -1779,6 +1865,21 @@ static uint32_t lock_marks(int t, int v, int base)
     return m;
 }
 
+/* ENGINE turned: the part's pages are the other engine's now. A list open on them is made again, still on ENGINE */
+static void engine_rows_changed(void)
+{
+    int i;
+    build_pages();
+    if (ui.overlay != O_LIST || ui.view != V_PART)
+        return;
+    open_list_of_pages();
+    for (i = 0; i < ui.list_n; i++)
+        if (list_rows[i].kind == R_SYNENG) {
+            ui.list_sel = (uint8_t)i;
+            ui.list_top = (uint8_t)(i >= 6 ? i - 5 : 0);
+        }
+}
+
 static void turn_ref(pref_t r, int e, int knob)
 {
     const x0x_param_t *d = pref_desc(r);
@@ -1792,6 +1893,8 @@ static void turn_ref(pref_t r, int e, int knob)
     pref_set(r, pref_get(r) + e);
     cc_hand = 0;
     motion_touch(r);
+    if (r.kind == R_SYNENG)
+        engine_rows_changed();
 }
 
 static int rec_step(int track) { return eng_step[track]; }
@@ -2593,11 +2696,13 @@ static void input(void)
             pref_t r = pg.r[cur_page()][i];
             const x0x_param_t *d = pref_desc(r);
             ui.btn_used |= 1u << B_ENV;
-            if (d && r.kind != R_ACT && pref_get(r) != d->def) {
+            if (d && r.kind != R_ACT && pref_get(r) != pref_def(r)) {
                 cc_hand = 1;
-                pref_set(r, d->def);
+                pref_set(r, pref_def(r));
                 cc_hand = 0;
                 motion_touch(r);
+                if (r.kind == R_SYNENG)
+                    engine_rows_changed();
             }
         } else
             turn_ref(pg.r[cur_page()][i], e, EN_K1 + (int)i);
@@ -3380,8 +3485,8 @@ static void draw_perf(int band)
             q = put_s(t, done ? "PERF TEST DONE" : "PERF TEST ");
             if (!done) {
                 q = put_i(q, perf.test + 1);
-                q = put_s(q, "/3  ");
-                put_s(q, PT_N[perf.test < 3 ? perf.test : 2]);
+                q = put_s(q, "/4  ");
+                put_s(q, PT_N[perf.test < PT_NTEST ? perf.test : PT_NTEST - 1]);
             }
             cv_text(4, 24, &FONT_S, t, done ? C_HI : C_AMB);
             if (!done)
@@ -3423,8 +3528,8 @@ static void draw_perf(int band)
         return;
     }
     if (perf.test >= 0) {                             /* the table, so far */
-        for (k = 0; k < 3; k++) {
-            int y = k * 14 + 2;
+        for (k = 0; k < PT_NTEST; k++) {
+            int y = k * 11 + 2;
             cv_text(4, y, &FONT_XS, PT_N[k], perf.test == k && perf.phase != 4 ? C_AMB : C_GRAY);
             if (!perf.res_load[k])
                 continue;

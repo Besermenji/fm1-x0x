@@ -39,6 +39,8 @@
  *   pcmap PC PAT                 PC (0..127) plays pattern PAT (1-32), "-" nothing
  *   sound PART NAME VALUE        a sound param by its screen name (a number, or a switch's label); the part's voice, then
  *                                the mixer (LEVEL REV DLY PAN)
+ *   sound STAB|PAD Engine NAME   its engine: Chord, or FM from a start (Bell Clang Pad Screech); the part's sound
+ *                                becomes that engine's (give it before the part's other sound lines)
  *   dumpline PART | dumpsound PART | dumpsong   the line / sound / tempo, song and PC map as the commands above
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
  *   peakreset                    restart the output peak (expect peak_db_min / peak_db_max)
@@ -773,12 +775,14 @@ static int expect(const char *what, const char *val)
         got = (int)(engine_fx_dl_wb() * 1000.0f + 0.5f);
     else if (!strcmp(what, "dlping"))              /* ping-pong on (PING WIDTH above 0) */
         got = engine_fx_dl_ping();
-    else if (!strcmp(what, "perftest"))            /* -1 idle, 0..2 running, 3 done */
+    else if (!strcmp(what, "perftest"))            /* -1 idle, 0..3 running, 4 done */
         got = perf.test;
+    else if (!strncmp(what, "synpots", 7))         /* synpotsP: how many T_SYN pots part P's tables give */
+        got = engine_nparams(T_SYN, atoi(what + 7) % NPARTS);
     else if (!strncmp(what, "perfres", 7))         /* perfresK: scenario K's share of the CPU x 10 */
-        got = perf.res_load[atoi(what + 7) % 3];
+        got = perf.res_load[atoi(what + 7) % PT_NTEST];
     else if (!strncmp(what, "perfc2", 6))          /* perfc2K: scenario K's second-core share x 10 */
-        got = perf.res_c2[atoi(what + 6) % 3];
+        got = perf.res_c2[atoi(what + 6) % PT_NTEST];
     else if (!strncmp(what, "linechg", 7)) {       /* linechgB: 303 B's steps differ from snapline B */
         int b = atoi(what + 7) % NPARTS;
         got = memcmp(cur_pat()->part[b].step, line_snap[b].step, sizeof line_snap[b].step) != 0;
@@ -1001,6 +1005,9 @@ static int song_int(const char *s, int lo, int hi, int *v)
     *v = (int)n;
     return 1;
 }
+
+/* a song file's ENGINE values (ui.c SYNENG_N, one word each): CHORD, then FM's starts */
+static const char *const SONG_ENGINE_N[SYN_TAG_FM_N + 1] = {"Chord", "Bell", "Clang", "Pad", "Screech"};
 
 /* the sound param NAME of PART (its voice's, then the mixer's): target, voice, index; 0 if there is none */
 static int song_param(int part, const char *name, int *t, int *v, int *i)
@@ -1308,6 +1315,9 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
         return 0;
     }
     if (!strcmp(c, "dumpsound")) {
+        if (part == PART_STAB || part == PART_PAD)    /* the engine first: the params below are its */
+            printf("sound %s Engine %s\n", part == PART_STAB ? "STAB" : "PAD",
+                   SONG_ENGINE_N[pref_get(PR(R_SYNENG, part, 0, 0))]);
         song_print_params(part, part < NBASS ? T_303 : T_SYN, part >= NBASS);
         song_print_params(part, T_MIX, 0);
         return 0;
@@ -1317,6 +1327,17 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
         const x0x_param_t *d;
         if (nw != 4)
             SONG_FAIL("sound PART NAME VALUE");
+        if (!strcasecmp(w[2], "Engine")) {            /* the STAB's or the PAD's: its sound from that engine's start */
+            for (k = 0; k <= (int)SYN_TAG_FM_N && strcasecmp(SONG_ENGINE_N[k], w[3]); k++)
+                ;
+            if (part != PART_STAB && part != PART_PAD)
+                SONG_FAIL("sound %s Engine: only the STAB and the PAD have one", w[1]);
+            if (k > (int)SYN_TAG_FM_N)
+                SONG_FAIL("sound %s Engine: '%s' is not Chord, Bell, Clang, Pad or Screech", w[1], w[3]);
+            pref_set(PR(R_SYNENG, part, 0, 0), k);
+            run_ms(1);
+            return 0;
+        }
         if (!song_param(part, w[2], &t, &v, &i))
             SONG_FAIL("sound %s: no param '%s'", w[1], w[2]);
         d = engine_param(t, v, i);

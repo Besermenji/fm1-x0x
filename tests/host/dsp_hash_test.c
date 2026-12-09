@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The engine's output bit for bit: bass303 (and the STAB, PAD and SUB) rendered over scenarios (notes, accents, slides,
+/* The engine's output bit for bit: bass303 (and the STAB, PAD, SUB and FM) rendered over scenarios (notes, accents, slides,
  * idle gaps, swept pots, every drive / shape, lite, odd block sizes), each hashed (FNV-1a over
  * the float bits, signed zeros included) and compared with tests/host/dsp_hash.golden. A speed-up that is meant to
  * change no sample must leave every hash as it was.
@@ -7,7 +7,8 @@
  *   dsp_hash_test GOLDEN --write    write the hashes (only when the sound is meant to change)
  * With DSP_HASH_BENCH=1 in the environment (macOS) it runs every scenario five times and prints the fewest host
  * instructions each took per sample (the count still varies by a few %: a measure of a speed-up on this machine,
- * not the device's count). */
+ * not the device's count). clang vectorizes FM's four operator pairs, which the FM-1 cannot: for its figure (#13's
+ * budget, fm_held4) build with -fno-vectorize -fno-slp-vectorize. The hashes are the same either way. */
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -20,6 +21,7 @@
 #include "bass303.h"
 #include "stab.h"
 #include "sub.h"
+#include "fm.h"
 
 #define NB 256
 static uint32_t rng = 0x12345678u;
@@ -288,6 +290,50 @@ static void ssub(const char *name, int reese, int blk, int sweep, int seconds)
     result(name, h, total);
 }
 
+/* the FM engine from one of its starts: notes, accents, slides, ties and idle gaps (or, HELD, four pairs held with
+ * feedback: the budget's bench) */
+static void sfm(const char *name, int start, int blk, int sweep, int held4, int seconds)
+{
+    static fm_t fv;
+    static float out[NB];
+    uint64_t h = 0xCBF29CE484222325ull;
+    int t = 0, total = 44100 * seconds, step = 0, next = 0, held = 0;
+    ins0 = instr_now();
+    rng = 0xF0F0A5A5u ^ (uint32_t)(start * 7919 + blk * 31 + sweep);
+    fm_init(&fv);
+    fm_start(&fv, start);
+    if (held4) {
+        fm_set(&fv, FM_SHAPE, STAB_M7);
+        fm_set(&fv, FM_SUSTAIN, 127);
+        fm_set(&fv, FM_FDBK, 100);
+        fm_note_on(&fv, 57, 0, 0);
+    }
+    while (t < total) {
+        int n = blksz(blk);
+        if (n > total - t)
+            n = total - t;
+        if (!held4 && t >= next) {
+            if ((rnd() % 4) == 0 && held) {
+                fm_note_off(&fv);
+                held = 0;
+            } else if ((rnd() % 3) != 0) {          /* else a tie: nothing new */
+                int note = 36 + (int)(rnd() % 36), acc = (rnd() % 3) == 0, sl = (rnd() % 3) == 0;
+                fm_note_on(&fv, note, acc, sl && held);
+                held = 1;
+            }
+            next = t + 5292;
+            if (sweep && (++step % 2) == 0) {
+                int p = (int)(rnd() % FM_NPARAMS);
+                fm_set(&fv, p, (int)(rnd() % (unsigned)(fm_param(p)->max + 1)));
+            }
+        }
+        fm_render(&fv, out, n);
+        h = fnv(h, out, n);
+        t += n;
+    }
+    result(name, h, total);
+}
+
 static void scenarios(void)
 {
     nsc = 0;
@@ -319,6 +365,12 @@ static void scenarios(void)
     ssub("sub_reese_sweep", 127, 37, 1, 8);
     ssub("sub_mid_blk1", 64, 1, 0, 2);
     ssub("sub_swept_blk256", 64, 256, 1, 8);
+    sfm("fm_bell", FM_BELL, 0, 0, 0, 8);
+    sfm("fm_clang_blk37", FM_CLANG, 37, 0, 0, 6);
+    sfm("fm_pad_held", FM_PAD, 0, 0, 0, 8);
+    sfm("fm_screech_sweep", FM_SCREECH, 0, 1, 0, 8);
+    sfm("fm_blk1", FM_BELL, 1, 1, 0, 2);
+    sfm("fm_held4", FM_BELL, 64, 0, 1, 8);
 }
 
 int main(int argc, char **argv)
