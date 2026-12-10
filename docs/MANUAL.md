@@ -265,12 +265,13 @@ reverse, ping-pong or random) and TRANSPOSE. Its last page, GROOVE, has SWING, w
 bar's and swings every part (section 7). Each part's level, pan and sends are on the mixer
 (LFO).
 
-On the STAB, EDIT has three pages. TONE has CUTOFF, RESO, ENVMOD and FDECAY (the filter envelope's
+On the STAB, EDIT has four pages. TONE has CUTOFF, RESO, ENVMOD and FDECAY (the filter envelope's
 decay). CHORD has SHAPE (Min, m7, 5th, Sus4 or Phryg, the Phrygian flat second), ATTACK, DECAY and
 VOLUME. ENV has SUSTN, REL, DETUNE and DRIVE. SHAPE starts at m7. With SUSTN at 0 the chord is a
-short stab; turn it up and it holds as long as the note.
+short stab; turn it up and it holds as long as the note. The fourth page, ENGINE, has only ENGINE,
+on KNOB 4 (see ENGINE below).
 
-The PAD has the STAB's three pages, with its own factory settings, and a fourth, AIR:
+The PAD has the STAB's first three pages, with its own factory settings, and a fourth, AIR:
 
 - **DRIFT** moves the filter slowly up and down. Turning it up goes further, and a little faster.
 - **NOISE** fades from the chord into noise. All the way up, only the noise is left, and CUTOFF,
@@ -278,6 +279,52 @@ The PAD has the STAB's three pages, with its own factory settings, and a fourth,
 - **RISE** (Off, 1, 2, 4, 8 or 16 bars) brings each new note up from silence, opening the filter as
   it goes, over that many bars of the tempo. A tie or a slide carries on with the rise. Turned on
   while a note is held, it waits for the next one.
+- **ENGINE**, on KNOB 4 (below).
+
+**ENGINE: chord or FM.** The STAB and the PAD each have two voices: the chord voice above, and FM.
+ENGINE picks one: CHORD, FM BELL, FM CLANG, FM PAD or FM SCREECH. Each FM choice is the FM voice
+starting from one of its four sounds. ENGINE is always KNOB 4 of the part's last EDIT page: ENGINE
+on the STAB, AIR on the PAD, and MOD while the part plays FM, so it stays under your hand.
+
+Turning ENGINE to another choice:
+
+- loads that choice's sound: the FM start's, or on CHORD the part's factory chord sound. The part's
+  sound settings until then are replaced.
+- clears the knob motion and p-locks of the part's sound knobs, in every pattern, because the same
+  knobs now mean other things. The part's mixer (level, pan, sends) stays as it is, with its motion,
+  and so do the other parts.
+- is one UNDO step, which puts back the engine, the sound and the motion together.
+
+Turning to the choice the part already has changes nothing. On FM, holding ENV and turning a knob
+puts it back to the value it has in the start you chose.
+
+**The FM voice.** Each note of the chord is a pair of sine waves. One, the modulator, bends the
+pitch of the other, the carrier, so fast that you hear it as tone color, and it can feed back into
+itself. It plays chords by the same rules as the chord voice: a tie holds, and a slide glides every
+note without starting again. There's no filter and no drive. INDEX and IENV make it brighter or
+duller instead. An accent is louder (about 2.6 dB) and brighter (more IENV). On high notes, X0X
+holds INDEX and FDBK back so that they stay clean. On FM, EDIT has four pages:
+
+- **TONE** has MOD (the modulator's pitch, as a ratio to the note: whole numbers sound harmonic,
+  and the others, such as 1.41 and 3.14, ring like metal), FINE (the modulator's tuning, ±100 cents;
+  64 is in tune, and a few cents off make it beat), INDEX (how far the modulator bends the carrier:
+  from a pure sine to bright and rich) and FDBK (the modulator fed back into itself: from smooth to
+  a buzz).
+- **CHORD** has SHAPE, ATTACK, DECAY and VOLUME, as on the chord voice.
+- **ENV** has SUSTN, REL and DETUNE, as on the chord voice, and IENV: extra INDEX at the start of
+  each note, for a brighter attack.
+- **MOD** has IDECAY (how quickly IENV's brightness fades), CAR (the carrier's pitch as a ratio to
+  the note: 0.5 is an octave down, 2 an octave up, 3 an octave and a fifth), DRIFT (moves INDEX
+  slowly up and down; 0 is off) and ENGINE.
+
+The four starts:
+
+- **FM BELL**: a struck bell on a 5th chord (MOD 3.5), fading in about half a second, with no
+  sustain.
+- **FM CLANG**: a short metallic hit (MOD 1.41, FINE a little sharp, some feedback).
+- **FM PAD**: a soft m7 chord (MOD 1) that swells in over about a second, holds as long as the note,
+  and drifts.
+- **FM SCREECH**: a bright, buzzing minor chord (MOD 2, FDBK 100) that holds at SUSTN 80.
 
 On the SUB, EDIT has three pages:
 
@@ -619,9 +666,11 @@ SAVED and keeps what was saved before. Clear patterns you don't need to make roo
 GLO > PERFORMANCE shows how hard the FM-1 is working, updated every second. You'll see the audio
 load and its peak, any dropouts, and how much of the processor each part is using.
 
-For a proper measurement, press SEL and choose RUN PERF TEST. X0X plays three patterns of its own
-for about 15 seconds: ONE 303, BOTH 303S, then 303S+SYN, all five parts as
-busy as they get. Then it puts your project back exactly as it was and shows the results. Press HOME or PLAY to
+For a proper measurement, press SEL and choose RUN PERF TEST. X0X plays four runs of its own for
+about 20 seconds: ONE 303, BOTH 303S, then 303S+SYN, all five parts as busy as they get, and
+303S+FM, the same pattern with the STAB and the PAD on FM (four-note chords held, with feedback,
+the PAD drifting). Each run settles for a second and is measured for three. Then X0X puts your
+project back exactly as it was and shows the results. Press HOME or PLAY to
 stop the test early. The test lets go of FREEZE first. To see what FREEZE costs, hold it with your
 own patterns playing and watch the performance page.
 
@@ -755,16 +804,19 @@ with no MIDI learn. Its first banks match CTL-1's, so CTL-1 plays these knobs as
 
 On a part's channel (303A on 2, 303B on 3, STAB on 4, SUB on 5, PAD on 6):
 
-| CC | A 303 | The STAB and the PAD | The SUB |
-|---|---|---|---|
-| 7, 10, 91, 93 | Level, pan, reverb send, delay send | The same | The same |
-| 16–19 | CUTOFF, RESO, ENVMOD, DECAY | CUTOFF, RESO, ENVMOD, FDECAY | REESE, DETUNE, CUTOFF, RESO |
-| 20–23 | ACCENT, WAVE, DRIVE, SLIDE | SHAPE, ATTACK, DECAY, VOLUME | ATTACK, DECAY, SUSTN, REL |
-| 24–27 | TUNE, VOLUME, DRVTYP, ACCDEC | SUSTN, REL, DETUNE, DRIVE | GLIDE, ENVMOD, DRIVE, VOLUME |
-| 28–30 | | The PAD only: DRIFT, NOISE, RISE | |
-| 74, 71, 75 | CUTOFF, RESO, DECAY again | CUTOFF, RESO, FDECAY again | CUTOFF, RESO, DECAY again |
+| CC | A 303 | The STAB and the PAD | The STAB and the PAD on FM | The SUB |
+|---|---|---|---|---|
+| 7, 10, 91, 93 | Level, pan, reverb send, delay send | The same | The same | The same |
+| 16–19 | CUTOFF, RESO, ENVMOD, DECAY | CUTOFF, RESO, ENVMOD, FDECAY | MOD, FINE, INDEX, FDBK | REESE, DETUNE, CUTOFF, RESO |
+| 20–23 | ACCENT, WAVE, DRIVE, SLIDE | SHAPE, ATTACK, DECAY, VOLUME | SHAPE, ATTACK, DECAY, VOLUME | ATTACK, DECAY, SUSTN, REL |
+| 24–27 | TUNE, VOLUME, DRVTYP, ACCDEC | SUSTN, REL, DETUNE, DRIVE | SUSTN, REL, DETUNE, IENV | GLIDE, ENVMOD, DRIVE, VOLUME |
+| 28–30 | | The PAD only: DRIFT, NOISE, RISE | IDECAY, CAR, DRIFT (the STAB too) | |
+| 74, 71, 75 | CUTOFF, RESO, DECAY again | CUTOFF, RESO, FDECAY again | Nothing | CUTOFF, RESO, DECAY again |
 
-CCs 74, 71 and 75 are taken in, never sent.
+CCs 74, 71 and 75 are taken in, never sent. On FM they do nothing, since FM has no filter.
+
+On FM, CCs 16 to 30 follow the order of the FM pages, TONE, CHORD, ENV and MOD. ENGINE has no CC:
+change it on the FM-1.
 
 On MIX MIDI CH:
 
@@ -779,7 +831,8 @@ On MIX MIDI CH:
 
 CC 85 is not a knob: it records no motion, isn't an undo step and is never sent out.
 
-A switch such as WAVE flips at 64. CC 120 (all sound off) and CC 123 (all notes off) on a part's
+A switch such as WAVE flips at 64, and a list such as SHAPE, MOD or CAR spreads its choices
+evenly over 0–127. CC 120 (all sound off) and CC 123 (all notes off) on a part's
 channel let go of the notes that MIDI holds there.
 
 X0X sends CCs when CC OUT (GLO) is on. With KNOBS, it sends a knob's CC each time you change it by
@@ -925,6 +978,36 @@ PAN goes from L64 through C (the middle) to R63.
 | Drift (PAD) | 0–127; 0 is still. At the top, 2 octaves either way, once every 2 seconds |
 | Noise (PAD) | 0–127: from the chord alone to noise alone |
 | Rise (PAD) | Off, 1, 2, 4, 8 or 16 bars |
+
+</details>
+
+<details><summary>STAB and PAD on FM</summary>
+
+| FM setting | Range |
+|---|---|
+| Engine | CHORD, FM BELL, FM CLANG, FM PAD, FM SCREECH |
+| Mod (the modulator's ratio to the note) | 0.5, 1, 1.41, 1.5, 2, 2.41, 2.5, 2.76, 3, 3.14, 3.5, 4, 4.24, 5, 5.19, 6, 7, 7.13, 8, 9, 11 |
+| Fine | −100 to +98 cents; 64 is in tune |
+| Index | 0–127: a modulation index from 0 to 8, rising faster towards the top |
+| Fdbk | 0–127: feedback from 0 to 1.5 |
+| Shape | As on the chord voice: Min, m7, 5th, Sus4, Phryg |
+| Attack | 1 ms to 4 s |
+| Decay | 10 ms to 8 s |
+| Volume | 0–127; 0 is silent |
+| Sustn | 0–127: how loud the held chord stays |
+| Rel | 5 ms to 8 s |
+| Detune | 0–20 cents |
+| IEnv | 0–127: up to 8 more index at the start of each note, on top of Index |
+| IDecay | 5 ms to 8 s |
+| Car (the carrier's ratio to the note) | 0.5, 1, 2, 3, 4 |
+| Drift | 0–127; 0 is off. At the top, Index swings by three quarters either way, once every 2 seconds |
+
+| Start | Mod | Car | Index | Fdbk | Shape | Sustn | IEnv | Drift |
+|---|---|---|---|---|---|---|---|---|
+| FM BELL | 3.5 | 1 | 40 | 0 | 5th | 0 | 90 | 0 |
+| FM CLANG | 1.41 | 1 | 78 | 25 | 5th | 0 | 110 | 0 |
+| FM PAD | 1 | 1 | 49 | 8 | m7 | 127 | 32 | 40 |
+| FM SCREECH | 2 | 1 | 71 | 100 | Min | 80 | 90 | 0 |
 
 </details>
 
