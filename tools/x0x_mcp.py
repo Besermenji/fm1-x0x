@@ -428,6 +428,22 @@ def t_sound_set(args):
     return song_call(lambda: x0x_song.sound_set(song, part, name, value))
 
 
+def t_fx_set(args):
+    reject_unknown(args, ["song", "section", "name", "value"])
+    song = file_arg(args, "song", there=False)
+    section, name = check_str(args, "section", True), check_str(args, "name", True)
+    value = args.get("value")
+    if not isinstance(value, int) or isinstance(value, bool):       # (a knob's number, or a switch's label)
+        value = check_str(args, "value", True)
+    return song_call(lambda: x0x_song.fx_set(song, section, name, value))
+
+
+def t_fx_params(args):
+    reject_unknown(args, ["path", "base"])
+    path, base = file_arg(args, "path", False), file_arg(args, "base", False)
+    return song_call(lambda: x0x_song.fx_params(path, base))
+
+
 # ------------------------------------------------------------------- hearing ---
 playing = None              # the player's process, while listen's WAV may still be playing
 
@@ -441,8 +457,18 @@ def check_list(args, name, kind):
     return v
 
 
+def check_settings(args, name):
+    """{name: number or label}, or None."""
+    v = args.get(name)
+    if v is None:
+        return None
+    if not isinstance(v, dict) or any(not isinstance(x, (int, str)) or isinstance(x, bool) for x in v.values()):
+        raise ArgError(f"{name} must be an object of names to numbers or labels")
+    return v
+
+
 def t_render(args):
-    reject_unknown(args, ["song", "x0b", "base", "patterns", "rows", "bars", "tempo", "parts", "click"])
+    reject_unknown(args, ["song", "x0b", "base", "patterns", "rows", "bars", "tempo", "parts", "click", "fx", "master"])
     if (args.get("song") is None) == (args.get("x0b") is None):
         raise ArgError("give exactly one of song, x0b")
     src = file_arg(args, "song" if args.get("song") is not None else "x0b")
@@ -455,9 +481,11 @@ def t_render(args):
     if tempo is not None and (not isinstance(tempo, (int, float)) or isinstance(tempo, bool)):
         raise ArgError("tempo must be a number")
     click = check_type(args, "click", bool)
+    fx, master = check_settings(args, "fx"), check_settings(args, "master")
 
     def go():
-        wav, notes = x0x_song.render(src, new_outdir("render"), base, patterns, rows, bars, tempo, parts, bool(click))
+        wav, notes = x0x_song.render(src, new_outdir("render"), base, patterns, rows, bars, tempo, parts, bool(click),
+                                     fx, master)
         fr, _, rate, pk, rms = wav_stats(wav)
         out = [f"wav {wav.relative_to(ROOT)}: {fr / rate:.2f} s, peak {pk:.1f} dBFS, RMS {rms:.1f} dBFS"] + notes
         if pk < -60:
@@ -535,6 +563,7 @@ def obj(props, required=()):
 S = {"type": "string"}
 I = {"type": "integer"}
 B = {"type": "boolean"}
+SETTINGS = {"type": "object", "additionalProperties": {"type": ["string", "integer"]}}
 TOOLS = {
     "build_host": (t_build_host, "Build the host simulator (build/host/x0x_host).", obj({})),
     "build_firmware": (t_build_firmware,
@@ -555,8 +584,8 @@ TOOLS = {
                        obj({"script": S, "path": S, "reference_wav": S}, ["reference_wav"])),
     "song_build": (t_song_build,
                    "Build a backup (.x0b the FM-1 restores) from a song file (.x0s, docs/SONGS.md), applied on base (a "
-                   "backup; default: the factory project, whose settings, FX and motion a restore then puts on the FM-1: "
-                   "give base=its backup to keep them). An existing out is refused without overwrite.",
+                   "backup; default: the factory project, whose settings, motion and the FX the song does not name a restore "
+                   "then puts on the FM-1: give base=its backup to keep them). An existing out is refused without overwrite.",
                    obj({"song": S, "out": S, "base": S, "overwrite": B}, ["song", "out"])),
     "song_import": (t_song_import,
                     "Write a backup (.x0b) as a song file (.x0s): what differs from base (default: the factory "
@@ -576,13 +605,27 @@ TOOLS = {
                   "refusal changes nothing.",
                   obj({"song": S, "part": S, "name": S, "value": {"type": ["string", "integer"]}},
                       ["song", "part", "name", "value"])),
+    "fx_set": (t_fx_set,
+               "Set an FX or master param in a song file: section fx (REVERB DECAY, DELAY TIME, REV LOW CUT...) or "
+               "master (DRIVE, COMP, THRESH... VOLUME); name as the screen shows it, or the end of only one name "
+               "(DECAY); a number or a switch's label (TIME 1/8, RATIO 4:1, TAPE DIGI). COMP sets THRESH, RATIO and "
+               "MAKEUP, so the line goes where it applies (the reply says when it moved one). A refusal changes "
+               "nothing.",
+               obj({"song": S, "section": {"type": "string", "enum": ["fx", "master"]}, "name": S,
+                    "value": {"type": ["string", "integer"]}}, ["song", "section", "name", "value"])),
+    "fx_params": (t_fx_params,
+                  "List every FX and master param with its value, range or labels and the screen's readout: of a song "
+                  "file (path, applied on base), a backup (path), or base / the factory project (no path).",
+                  obj({"path": S, "base": S})),
     "render": (t_render,
                "Render a song file (song, applied on base) or a backup (x0b) to a WAV. Give patterns (each played bars "
                "bars, default 4) or rows of the song ('all', '3', '2-5'). parts keeps only those heard; click adds a "
-               "metronome. Returns the WAV's path, peak and RMS. At most 128 bars.",
+               "metronome. fx and master ({\"REVERB DECAY\": 0, \"COMP\": 100}) set those params for this render "
+               "only, after the song's own (the file is not changed). Returns the WAV's path, peak and RMS. At most "
+               "128 bars.",
                obj({"song": S, "x0b": S, "base": S, "patterns": {"type": "array", "items": I},
                     "rows": {"type": ["string", "integer"]}, "bars": I, "tempo": {"type": "number"},
-                    "parts": {"type": "array", "items": S}, "click": B})),
+                    "parts": {"type": "array", "items": S}, "click": B, "fx": SETTINGS, "master": SETTINGS})),
     "listen": (t_listen, "Play a WAV on this machine's speakers (afplay) and return at once; it stops the one playing.",
                obj({"wav": S}, ["wav"])),
     "listen_stop": (t_listen_stop, "Stop what listen is playing.", obj({})),

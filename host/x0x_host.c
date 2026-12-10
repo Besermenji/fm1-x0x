@@ -40,6 +40,13 @@
  *                                the mixer (LEVEL REV DLY PAN)
  *   sound STAB|PAD Engine NAME   its engine: Chord, or FM from a start (Bell Clang Pad Screech); the part's sound
  *                                becomes that engine's (give it before the part's other sound lines)
+ *   fx NAME... VALUE             an FX param by the screen's name (REVERB DECAY, DELAY TIME, REV LOW CUT...; the end
+ *                                of only one name will do: DECAY); VALUE 0..max or a switch's label (TAPE: DIGI is 0)
+ *   mst NAME... VALUE            a master param (DRIVE COMP FILTER THRESH ... VOLUME): a song's 'master' statement
+ *                                ('master N' is the MASTER pot). Both as the knob sets them: COMP sets THRESH RATIO MAKEUP
+ *   dumpfx | fxinfo [fx|master NAME...]   the fx and mst commands that give every FX and master param as it is now /
+ *                                each param's section, name, max, labels, value and readout (tab-separated; a name
+ *                                refused prints "?" and why)
  *   dumpline PART | dumpsound PART | dumpsong   the line / sound / tempo, song and PC map as the commands above
  *   load N                       the overload guard sees every block cost N% (-1: as measured)
  *   peakreset                    restart the output peak (expect peak_db_min / peak_db_max)
@@ -1012,10 +1019,126 @@ static void song_print_params(int part, int t, int skip_tag)
     }
 }
 
+#define SONG_FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); return -1; } while (0)
+
+/* the FX and master params a song names (docs/SONGS.md): ui.c's refs for the FX page (the effect, then its knob), the
+ * FX list, the MASTER page and its list, by the screen's names. Applied with pref_set, as the knob is: COMP, FILTER
+ * and TAPE set the details they stand for. (FREEZE is not saved with the project: not here) */
+typedef struct { uint8_t mst; const char *name; pref_t r; } song_fx_t;
+static const song_fx_t SONG_FX[] = {
+    {0, "REVERB DECAY", {R_ENG, T_FX, 0, FX_RV_DECAY}},  {0, "REVERB TONE", {R_ENG, T_FX, 0, FX_RV_TONE}},
+    {0, "DELAY TIME", {R_ENG, T_FX, 0, FX_DL_TIME}},     {0, "DELAY FEEDBACK", {R_ENG, T_FX, 0, FX_DL_FDBK}},
+    {0, "DELAY TONE", {R_ENG, T_FX, 0, FX_DL_TONE}},     {0, "DELAY TAPE", {R_TAPE, 0, 0, 0}},
+    {0, "REV LOW CUT", {R_ENG, T_FX, 0, FX_RV_HPF}},     {0, "REV RETURN", {R_ENG, T_FX, 0, FX_RV_LEVEL}},
+    {0, "DLY LOW CUT", {R_ENG, T_FX, 0, FX_DL_HPF}},     {0, "DLY RETURN", {R_ENG, T_FX, 0, FX_DL_LEVEL}},
+    {0, "PING WIDTH", {R_ENG, T_FX, FX_VOICE(FX_DL_WIDTH), FX_INDEX(FX_DL_WIDTH)}},
+    {1, "DRIVE", {R_ENG, T_FX, 0, FX_DRIVE}},            {1, "COMP", {R_ENG, T_MST, 0, MST_COMP1}},
+    {1, "FILTER", {R_ENG, T_MST, 0, MST_DJF}},           {1, "THRESH", {R_ENG, T_MST, 0, MST_THRESH}},
+    {1, "RATIO", {R_ENG, T_MST, 0, MST_RATIO}},          {1, "ATTACK", {R_ENG, T_MST, 0, MST_ATTACK}},
+    {1, "RELEAS", {R_ENG, T_MST, 0, MST_RELEASE}},       {1, "MAKEUP", {R_ENG, T_MST, 0, MST_MAKEUP}},
+    {1, "MIX", {R_ENG, T_MST, 0, MST_MIX}},              {1, "RESO", {R_ENG, T_MST, 0, MST_RESO}},
+    {1, "LIMIT", {R_ENG, T_MST, 0, MST_LIMIT}},          {1, "DIST", {R_ENG, T_FX, 0, FX_DIST}},
+    {1, "GLUE", {R_ENG, T_FX, 0, FX_COMP}},              {1, "VOLUME", {R_ENG, T_FX, 0, FX_VOLUME}},
+};
+#define NSONG_FX ((int)(sizeof SONG_FX / sizeof SONG_FX[0]))
+static const char *fx_sec(int mst) { return mst ? "master" : "fx"; }
+
+/* Q names the end of NAME, whole words, in any case */
+static int fx_ends(const char *name, const char *q)
+{
+    size_t n = strlen(name), k = strlen(q);
+    return k && (k == n || (k < n && name[n - k - 1] == ' ')) && !strcasecmp(name + n - k, q);
+}
+
+/* in section MST, the param named Q: its whole name, or the end of only one; -1 refused (ERR why) */
+static int fx_find(int mst, const char *q, char *err, int errlen)
+{
+    int k, s, hit = -1, n = 0;
+    static int checked;
+    if (!checked) {                                   /* the names are the screen's: ui.c renamed one, say so */
+        for (k = 0; k < NSONG_FX; k++)
+            if (!pref_desc(SONG_FX[k].r) || !fx_ends(SONG_FX[k].name, caps_of(pref_name(SONG_FX[k].r))))
+                SONG_FAIL("%s %s: the screen calls it %s now (host/x0x_host.c SONG_FX)", fx_sec(SONG_FX[k].mst),
+                          SONG_FX[k].name, caps_of(pref_name(SONG_FX[k].r)));
+        checked = 1;
+    }
+    for (k = 0; k < NSONG_FX; k++)
+        if (SONG_FX[k].mst == mst && !strcasecmp(SONG_FX[k].name, q))
+            return k;
+    for (k = 0; k < NSONG_FX; k++)
+        if (SONG_FX[k].mst == mst && fx_ends(SONG_FX[k].name, q))
+            hit = k, n++;
+    if (n == 1)
+        return hit;
+    if (n > 1) {
+        int w = snprintf(err, (size_t)errlen, "%s %s: ", fx_sec(mst), q), m = 0;
+        for (k = 0; k < NSONG_FX && w < errlen; k++)
+            if (SONG_FX[k].mst == mst && fx_ends(SONG_FX[k].name, q))
+                w += snprintf(err + w, (size_t)(errlen - w), "%s%s", m++ ? (m == n ? " or " : ", ") : "",
+                              SONG_FX[k].name);
+        if (w < errlen)
+            snprintf(err + w, (size_t)(errlen - w), "?");
+        return -1;
+    }
+    for (s = 0, k = 0; k < NSONG_FX; k++)
+        if (SONG_FX[k].mst != mst && (!strcasecmp(SONG_FX[k].name, q) || fx_ends(SONG_FX[k].name, q)))
+            hit = k, s++;
+    if (s == 1)
+        SONG_FAIL("%s %s: %s is %s param", fx_sec(mst), q, SONG_FX[hit].name, mst ? "an fx" : "a master");
+    SONG_FAIL("%s: no param '%s' (docs/SONGS.md lists them)", fx_sec(mst), q);
+}
+
+/* the value S of param K: a switch's label or 0..max (TAPE: DIGI is 0); 0 refused (ERR why) */
+static int fx_value(int k, const char *s, int *v, char *err, int errlen)
+{
+    const x0x_param_t *d = pref_desc(SONG_FX[k].r);
+    int i, w;
+    for (i = 0; d->names && i <= d->max; i++)
+        if (!strcasecmp(d->names[i], s)) {
+            *v = i;
+            return 1;
+        }
+    if (SONG_FX[k].r.kind == R_TAPE && !strcasecmp(s, "DIGI")) {
+        *v = 0;
+        return 1;
+    }
+    if (song_int(s, 0, d->max, v))
+        return 1;
+    w = snprintf(err, (size_t)errlen, "%s %s: '%s' is not 0..%d", fx_sec(SONG_FX[k].mst), SONG_FX[k].name, s, d->max);
+    if (SONG_FX[k].r.kind == R_TAPE && w < errlen)
+        snprintf(err + w, (size_t)(errlen - w), " or DIGI");
+    for (i = 0; d->names && i <= d->max && w < errlen; i++)
+        w += snprintf(err + w, (size_t)(errlen - w), "%s%s", i ? " " : " or a label: ", d->names[i]);
+    return 0;
+}
+
+/* W[FROM..TO) as one name, a space between: in BUF */
+static const char *fx_join(char **w, int from, int to, char *buf, int len)
+{
+    int i, n = 0;
+    buf[0] = 0;
+    for (i = from; i < to && n < len; i++)
+        n += snprintf(buf + n, (size_t)(len - n), "%s%s", i > from ? " " : "", w[i]);
+    return buf;
+}
+
+/* fxinfo's line for param K: section, name, max, labels (-: none), value, the screen's readout; tab-separated */
+static void fx_info(int k)
+{
+    const x0x_param_t *d = pref_desc(SONG_FX[k].r);
+    char labels[200] = "-", num[24], unit[16];
+    int i, n = 0, v = pref_get(SONG_FX[k].r);
+    for (i = 0; d->names && i <= d->max && n < (int)sizeof labels; i++)
+        n += snprintf(labels + n, sizeof labels - (size_t)n, "%s%s", i ? " " : "", d->names[i]);
+    pref_value_of(SONG_FX[k].r, v, num, unit);
+    printf("%s\t%s\t%d\t%s\t%d\t%s%s\n", fx_sec(SONG_FX[k].mst), SONG_FX[k].name, d->max, labels, v, num, unit);
+}
+
 static int is_song_cmd(const char *c)
 {
     static const char *const N[] = {"pattern", "steps", "rate", "transpose", "tempo", "songlen", "songrow", "pcmap",
                                     "sound", "dumpline", "dumpsound", "dumpsong",
+                                    "fx", "mst", "dumpfx", "fxinfo",
                                     "line", "playsong", "waitbars"};
     unsigned i;
     for (i = 0; i < sizeof N / sizeof N[0]; i++)
@@ -1023,8 +1146,6 @@ static int is_song_cmd(const char *c)
             return 1;
     return 0;
 }
-
-#define SONG_FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); return -1; } while (0)
 
 /* a root for TB-3PO: C..B, '#', and an octave 0-5 (-1: none given); 0 if S is none */
 static int line_root(const char *s, int *root, int *oct)
@@ -1241,6 +1362,50 @@ static int song_cmd(char **w, int nw, char *err, int errlen)
         for (pc = 0; pc < NPC; pc++)
             if (proj.pc_map[pc])
                 printf("pcmap %d %d\n", pc, proj.pc_map[pc]);
+        return 0;
+    }
+    if (!strcmp(c, "fx") || !strcmp(c, "mst")) {      /* fx|mst NAME... VALUE: the song's fx and master statements */
+        int mst = c[0] == 'm', k, v;
+        char q[120];
+        if (nw < 3)
+            SONG_FAIL("%s NAME VALUE", fx_sec(mst));
+        if ((k = fx_find(mst, fx_join(w, 1, nw - 1, q, sizeof q), err, errlen)) < 0)
+            return -1;
+        if (!fx_value(k, w[nw - 1], &v, err, errlen))
+            return -1;
+        pref_set(SONG_FX[k].r, v);
+        run_ms(1);
+        return 0;
+    }
+    if (!strcmp(c, "dumpfx")) {                       /* in the table's order: COMP before the THRESH it sets */
+        int k;
+        for (k = 0; k < NSONG_FX; k++) {
+            const x0x_param_t *d = pref_desc(SONG_FX[k].r);
+            int v = pref_get(SONG_FX[k].r);
+            if (d->names && v <= d->max)
+                printf("%s %s %s\n", SONG_FX[k].mst ? "mst" : "fx", SONG_FX[k].name, d->names[v]);
+            else
+                printf("%s %s %d\n", SONG_FX[k].mst ? "mst" : "fx", SONG_FX[k].name, v);
+        }
+        return 0;
+    }
+    if (!strcmp(c, "fxinfo")) {                       /* fxinfo [fx|master NAME...]: a refused name is printed, "?\tWHY" */
+        int k, mst;
+        char q[120];
+        if (nw == 1) {
+            for (k = 0; k < NSONG_FX; k++)
+                fx_info(k);
+            return 0;
+        }
+        if (nw < 3 || (strcasecmp(w[1], "fx") && strcasecmp(w[1], "master") && strcasecmp(w[1], "mst")))
+            SONG_FAIL("fxinfo [fx|master NAME...]");
+        mst = tolower((unsigned char)w[1][0]) == 'm';
+        if ((k = fx_find(mst, fx_join(w, 2, nw, q, sizeof q), err, errlen)) < 0) {
+            if (strstr(err, "SONG_FX"))               /* (the table itself is wrong: that is no answer) */
+                return -1;
+            printf("?\t%s\n", err);
+        } else
+            fx_info(k);
         return 0;
     }
     /* what is left names a part */
