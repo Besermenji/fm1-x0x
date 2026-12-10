@@ -93,6 +93,23 @@ value is a number from 0 up to the param's maximum (127 for a knob), or a switch
 `DrvTyp RAT`). `Rise` takes its labels only, `Off 1 2 4 8 16`, in bars (`Rise 4` is
 4 bars).
 
+**Engine.** `sound STAB|PAD Engine Chord|Bell|Clang|Pad|Screech` picks the STAB's or the PAD's engine, as ENGINE
+does on the panel: `Chord` is the chord voice, and the others are the FM voice from that start. It loads the engine's
+whole sound (the start's, or the part's factory chord sound), so it is applied before the part's other `sound`
+statements, wherever the file puts it, and they then change that sound. A part takes one `Engine` line. Its mixer
+(`LEVEL REV DLY PAN`) is kept.
+
+On FM, the part's params are `Mod Fine Index Fdbk Shape Attack Decay Volume Sustn Rel Detune IEnv IDecay Car Drift`
+(the panel's pages in order, as `dumpsound` prints them for a Bell STAB), and the chord voice's names are refused.
+`Mod` and `Car` are ratios and take their labels only, as `Rise` does: `Mod 0.5 1 1.41 1.5 2 2.41 2.5 2.76 3 3.14 3.5
+4 4.24 5 5.19 6 7 7.13 8 9 11` and `Car 0.5 1 2 3 4` (`Mod 3` is the ratio 3).
+
+```
+sound STAB Engine Bell
+sound STAB Mod 2
+sound STAB Index 60
+```
+
 **FX and master params** are named as the screen shows them, in any case. NAME is every word but the last; the last
 is the value.
 
