@@ -91,7 +91,9 @@ Prerequisites); unset, it is `python3`.
 | `song_show` | a song or a backup: one `pattern` as a step grid, or the whole as song text and grids |
 | `line_write` | a part's step chart (and rate, transpose) set in a pattern of a song file; a refused edit changes nothing |
 | `sound_set` | a sound param set in a song file; a refused edit changes nothing |
-| `render` | a song or a backup to a WAV: `patterns` or the song's `rows`, with its peak and RMS |
+| `fx_set` | an FX or master param (`section` fx or master, the screen's `name`, a number or a label) set in a song file; a refused edit changes nothing |
+| `fx_params` | every FX and master param of a song, a backup or the factory project, with its value, readout and range |
+| `render` | a song or a backup to a WAV: `patterns` or the song's `rows`, with its peak and RMS. `fx` and `master` (`{"REVERB DECAY": 0}`) set params for that render only |
 | `listen` | plays a WAV on this machine (`afplay`, or `X0X_PLAYER`) and returns at once |
 | `listen_stop` | stops it |
 | `line_generate` | a TB-3PO line as a step chart, for `line_write` |

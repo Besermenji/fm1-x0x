@@ -7,7 +7,8 @@ what it names. This module parses it (refusing what the simulator would, with th
 simulator's script, and runs that. The simulator (host/x0x_host.c, host/chart.c) is the authority on step charts
 and param names; the chart rules here are the same, so a bad chart is refused before the simulator runs.
 It also builds a backup (.x0b, tools/x0x_backup.py) from a song, reads a backup back into one, and edits a song
-file's lines and sounds, renders a song or a backup to a WAV, and rolls TB-3PO lines. Standard library only.
+file's lines, sounds and FX / master params, renders a song or a backup to a WAV, and rolls TB-3PO lines. Standard
+library only.
 
   python3 tools/x0x_song.py script SONG      the simulator script a song compiles to
   python3 tools/x0x_song.py check SONG       parse it and apply it in the simulator (needs build/host/x0x_host)
@@ -16,6 +17,8 @@ file's lines and sounds, renders a song or a backup to a WAV, and rolls TB-3PO l
   python3 tools/x0x_song.py show FILE [--pattern N] [--base X0B]              a song's or a backup's contents
   python3 tools/x0x_song.py render FILE OUTDIR (--patterns 1,2 | --rows all) [--bars N] [--tempo BPM]
                                    [--parts 303A,STAB] [--click] [--base X0B]   OUTDIR/render.wav
+                                   [--fx 'NAME=V'] [--master 'NAME=V']          one-off FX / master settings
+  python3 tools/x0x_song.py fx [FILE] [--base X0B]    every FX and master param of a song, a backup or the factory's
   python3 tools/x0x_song.py generate [--root A1] [--scale MIN] [--length 16] [--seed N] ...   a TB-3PO chart
 """
 import argparse
@@ -38,6 +41,7 @@ RATES = ("1/16", "1/16T", "1/32", "1/8T")
 NPAT, NPC, NSONG, MAXSTEPS = 32, 128, 192, 64
 NOTE_MIN, NOTE_MAX = 12, 108            # C0 .. C8
 MIXER_NAMES = ("LEVEL", "REV", "DLY", "PAN")      # a part's mixer params, as dumpsound prints them
+COMP_DETAILS = ("THRESH", "RATIO", "MAKEUP")     # what the master's one-knob COMP sets (the panel's knob does too)
 MAXBARS = 128                           # a render's length
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 LETTER_SEMI = {"A": 9, "B": 11, "C": 0, "D": 2, "E": 4, "F": 5, "G": 7}
@@ -137,6 +141,7 @@ class Song:
     name: str = "song"
     tempo: float = None
     sounds: list = field(default_factory=list)      # (part, name, value, line)
+    fx: list = field(default_factory=list)          # ('fx' | 'master', name as written, value, line)
     patterns: dict = field(default_factory=dict)    # pattern -> {part: Line}
     rows: list = None                               # None: the song names no rows (the base's are kept)
     pcs: dict = field(default_factory=dict)         # PC -> pattern, or 0 for none
@@ -196,6 +201,13 @@ def parse(text, name="song"):
                 first = next((i for i, (c, _) in enumerate(sg.script)
                               if c.split()[:2] == ["sound", p] and c.split()[2].lower() != "engine"), len(sg.script))
                 sg.script.insert(first, cmd)
+        elif k in ("fx", "master"):                 # NAME is words, VALUE the last: the simulator knows the names
+            if len(w) < 3:
+                bad(at, f"{k} NAME VALUE")
+            if any('"' in x for x in w):
+                bad(at, f"{k}: a name or a value has no quotes")
+            sg.fx.append((k, " ".join(w[1:-1]), w[-1], at))
+            emit(f"{'fx' if k == 'fx' else 'mst'} {' '.join(w[1:])}", at)
         elif k == "pattern":
             if len(w) != 2:
                 bad(at, "pattern N")
@@ -266,7 +278,7 @@ def parse(text, name="song"):
             sg.pcs[n] = p
             emit(f"pcmap {n} {w[2]}", at)
         else:
-            bad(at, f"unknown keyword '{w[0]}' (tempo sound pattern line rate transpose song row pc)")
+            bad(at, f"unknown keyword '{w[0]}' (tempo sound fx master pattern line rate transpose song row pc)")
     return sg
 
 
@@ -379,6 +391,7 @@ def names(sg):
     """What a song names, in a few words."""
     got = [f"tempo {sg.tempo:g}"] if sg.tempo is not None else []
     got += [f"{len(sg.sounds)} sound params"] if sg.sounds else []
+    got += [f"{len(sg.fx)} fx/master params"] if sg.fx else []
     got += ["patterns " + " ".join(map(str, sorted(sg.patterns)))] if sg.patterns else []
     got += [f"{len(sg.rows)} song rows"] if sg.rows is not None else []
     got += [f"{len(sg.pcs)} PC entries"] if sg.pcs else []
@@ -406,7 +419,8 @@ def build(sg, out, base=None, overwrite=False):
     did = f"{out}: {len(built)} bytes, {sg.name} on {base or 'the factory project'}; it names {names(sg)}"
     if not base:
         did += ("\nnote: restoring it replaces everything on the FM-1 with the factory project's, the GLO / MIDI settings, "
-                "FX and knob motion included. To keep them, build on a backup of the FM-1 (base)")
+                "the FX and master params the song does not name and knob motion included. To keep them, build on a "
+                "backup of the FM-1 (base)")
     return "\n".join(x for x in (did, unsaved_note(base)) if x)
 
 
@@ -419,6 +433,7 @@ class Project:
     tempo: float
     rows: list                                      # Row
     pcs: dict                                       # PC -> pattern, the ones set
+    fx: dict = field(default_factory=dict)          # ('fx' | 'master', NAME) -> value, as dumpfx prints them (in order)
 
 
 def dump(x0b=None, sg=None):
@@ -427,15 +442,16 @@ def dump(x0b=None, sg=None):
     ask = []
     for n in range(1, NPAT + 1):
         ask += [f"pattern {n}"] + [f"dumpline {p}" for p in PARTS]
-    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong"]
+    ask += [f"dumpsound {p}" for p in PARTS] + ["dumpsong", "dumpfx"]
     with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
         out = run(sg or Song(name=str(x0b or "the factory project")), ask, tmp, _restore(tmp, image))
-    got = {k: [] for k in ("rate", "transpose", "steps", "sound", "tempo", "songlen", "songrow", "pcmap")}
+    got = {k: [] for k in ("rate", "transpose", "steps", "sound", "tempo", "songlen", "songrow", "pcmap", "fx", "mst")}
     for ln in out.splitlines():
         k = ln.split(" ", 1)[0]
         if k in got:
             got[k].append(ln)
-    if any(len(got[k]) != NPAT * len(PARTS) for k in ("rate", "transpose", "steps")) or len(got["tempo"]) != 1:
+    if any(len(got[k]) != NPAT * len(PARTS) for k in ("rate", "transpose", "steps")) or len(got["tempo"]) != 1 \
+            or not got["fx"] or not got["mst"]:
         raise SongError("the simulator's dump is not what this tool expects (rebuild it: sh host/build_host.sh)")
     each = zip(got["steps"], got["rate"], got["transpose"])     # in the order asked: no markers needed
     lines = {n: {} for n in range(1, NPAT + 1)}
@@ -450,7 +466,11 @@ def dump(x0b=None, sg=None):
     # rows and PCs: the song file's own statements by other names
     song = parse("\n".join(["song"] + ["row " + ln.split(None, 2)[2] for ln in got["songrow"]]
                            + ["pc" + ln[len("pcmap"):] for ln in got["pcmap"]]), "dumpsong")
-    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs)
+    fx = {}
+    for ln in got["fx"] + got["mst"]:               # (dumpfx prints the fx before the master's)
+        w = ln.split()
+        fx[("fx" if w[0] == "fx" else "master", " ".join(w[1:-1]))] = w[-1]
+    return Project(lines, sounds, float(got["tempo"][0].split()[1]), song.rows, song.pcs, fx)
 
 
 def diff(proj, base):
@@ -475,6 +495,11 @@ def diff(proj, base):
     if [(r.pats, r.rep, r.mute) for r in proj.rows] != [(r.pats, r.rep, r.mute) for r in base.rows]:
         sg.rows = list(proj.rows)
     sg.pcs = {n: proj.pcs.get(n, 0) for n in range(NPC) if proj.pcs.get(n, 0) != base.pcs.get(n, 0)}
+    # in dumpfx's order: COMP sets THRESH RATIO MAKEUP, so then they are named too (after it), as the project has them
+    differ = {k for k, v in proj.fx.items() if base.fx.get(k) != v}
+    if ("master", "COMP") in differ:
+        differ |= {("master", n) for n in COMP_DETAILS}
+    sg.fx = [(s, n, v, 0) for (s, n), v in proj.fx.items() if (s, n) in differ]
     return sg
 
 
@@ -484,6 +509,11 @@ def song_text(sg):
     out = [f"tempo {sg.tempo:g}"] if sg.tempo is not None else []
     sounds = {(PARTS.index(p), k.lower()): f"sound {p} {k} {v}" for p, k, v, _ in sg.sounds}  # (the last wins)
     out += [sounds[k] for k in sorted(sounds, key=lambda k: (k[0], k[1] != "engine", k[1]))]  # (Engine first)
+    fx = {}                                     # in the order given (COMP before THRESH): a param said twice
+    for s, n, v, _ in sg.fx:                    # goes where its last line is, as that is the one that applies
+        fx.pop((s, n.upper()), None)
+        fx[(s, n.upper())] = f"{s} {n.upper()} {v}"
+    out += list(fx.values())
     for n in sorted(sg.patterns):
         out += ["", f"pattern {n}"]
         for p in (p for p in PARTS if p in sg.patterns[n]):
@@ -503,7 +533,7 @@ def _import_text(sg, source, base):
     return (f"# from {one(source)}: what differs from {one(base) if base else 'the factory project'}\n"
             f"# build it on {one(source)} (or a newer backup of that FM-1): on the factory project, a restore gives up\n"
             "# what a song does not carry\n"
-            "# a song does not carry: swing, direction, TB-3PO settings, FX, master, MIDI settings, knob motion\n\n"
+            "# a song does not carry: swing, direction, TB-3PO settings, MIDI settings, knob motion\n\n"
             + song_text(sg))
 
 
@@ -574,11 +604,38 @@ def _row_range(rows, total):
     return a, b
 
 
-def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=None, parts=None, click=False):
+def _fx_overrides(fx, master):
+    """The simulator's commands for one-off FX / master settings ({name: value} each), in the order given."""
+    out = []
+    for sec, given in (("fx", fx), ("master", master)):
+        for name, value in (given or {}).items():
+            name, value = " ".join(str(name).split()), str(value).strip()
+            for what, word, pat in (("name", name, r"[^\s\"#]+(?: [^\s\"#]+)*"), ("value", value, r"[^\s\"#]+")):
+                if not re.fullmatch(pat, word):
+                    raise SongError(f"{sec}: the {what} '{word}' is not words of letters, digits and signs")
+            out.append(f"{'fx' if sec == 'fx' else 'mst'} {name} {value}")
+    return out
+
+
+def _check_overrides(over, what):
+    """Refuse a one-off setting the simulator refuses (a name, a value) in a short run of its own: before the long
+    ones."""
+    if over:
+        try:
+            run(Song(name=what), over)
+        except SongError as e:                      # (the simulator names no song line for it)
+            m = re.search(r"^.*?: (.*) \(simulator line \d+\)$", str(e), re.S)
+            raise SongError(f"{what}: {m[1]}" if m else str(e)) from None
+
+
+def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=None, parts=None, click=False,
+           fx=None, master=None):
     """OUT_DIR/render.wav: a song (.x0s, on BASE) or a backup (.x0b) as it plays. PATTERNS: each for BARS bars (4), in
     the order given. ROWS ('all', 'N', 'N-M'): the song's own rows from N, BARS bars or the rows' own length. PARTS: only
-    these are heard. Returns (the WAV's path, what to say about it: a list of lines)."""
+    these are heard. FX, MASTER ({name: value}): set after the song's own statements, for this render only (the file is
+    not changed). Returns (the WAV's path, what to say about it: a list of lines)."""
     src, out_dir = Path(src), Path(out_dir)
+    over = _fx_overrides(fx, master)
     if (patterns is None) == (rows is None):
         raise SongError("give patterns or rows, one of them")
     if bars is not None and not 1 <= bars <= MAXBARS:
@@ -597,6 +654,7 @@ def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=N
             sg = parse(src.read_text("utf-8"), src.name)
         except (OSError, UnicodeDecodeError) as e:
             raise SongError(f"{src}: {e}") from None
+    _check_overrides(over, sg.name)
     proj = dump(base, sg)                           # the lines and the rows, as they will play
     unheard = tuple(p for p in PARTS if p not in heard)
 
@@ -629,7 +687,7 @@ def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=N
         script = [f"songrow {i} {_row_words(Row(r.pats, r.rep, mutes(r)))}" for i, r in enumerate(proj.rows, 1)
                   if mutes(r) != r.mute]
 
-    extra = ([f"tempo {tempo:g}"] if tempo is not None else []) + script + (["click on"] if click else []) \
+    extra = over + ([f"tempo {tempo:g}"] if tempo is not None else []) + script + (["click on"] if click else []) \
         + ["wav render.wav", f"playsong {start}", f"waitbars {total} stop", "wait 2000", "wavstop"]
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -644,6 +702,8 @@ def render(src, out_dir, base=None, patterns=None, rows=None, bars=None, tempo=N
     bpm = proj.tempo if tempo is None else tempo
     what = f"patterns {' '.join(map(str, patterns))}" if patterns is not None else f"rows from {start}"
     notes = [f"{what}: {total} bars at {bpm:g} BPM" + (f", only {' '.join(heard)}" if unheard else "")]
+    notes += ["for this render: " + ", ".join(("master" + c[3:]) if c.startswith("mst ") else c for c in over)] \
+        if over else []
     notes += [n for n in (unsaved_note(base),) if n]
     return wav, notes
 
@@ -827,6 +887,100 @@ def sound_set(path, part, name, value):
     return f"{path}: sound {p} {name} {value} ({'replaced' if same else 'added'})"
 
 
+def _fxinfo(sg, base=None, names=()):
+    """The simulator's fxinfo on SG applied on BASE: a dict a param (section, name, max, labels, value, readout), in
+    order. With NAMES ((section, name) each): what each resolves to, the param's dict or the refusal's text."""
+    image = read_backup(base) if base else None
+    ask = [f"fxinfo {s} {n}" for s, n in names] or ["fxinfo"]
+    with tempfile.TemporaryDirectory(prefix="x0x_song_") as tmp:
+        out = run(sg, ask, tmp, _restore(tmp, image))
+    got = []
+    for ln in out.splitlines():
+        f = ln.split("\t")
+        if f[0] == "?" and len(f) == 2:
+            got.append(f[1])
+        elif f[0] in ("fx", "master") and len(f) == 6:
+            got.append(dict(section=f[0], name=f[1], max=int(f[2]), labels=[] if f[3] == "-" else f[3].split(" "),
+                            value=int(f[4]), readout=f[5]))
+    if (len(got) != len(names)) if names else (not got or any(isinstance(g, str) for g in got)):
+        raise SongError("the simulator's fxinfo is not what this tool expects (rebuild it: sh host/build_host.sh)")
+    return got
+
+
+def fx_set(path, section, name, value):
+    """Set an FX or master param (SECTION 'fx' | 'master'; NAME the screen's, or the end of only one) in a song file:
+    written in full, after the song's other fx and master lines. COMP sets THRESH, RATIO and MAKEUP, so a new COMP goes
+    above the song's lines of those, and one of those set goes below the COMP. Returns what it did; a refusal
+    (SongError) leaves the file as it was."""
+    path, sec, value = Path(path), str(section).lower(), str(value).strip()
+    if sec not in ("fx", "master"):
+        raise SongError(f"section: '{section}' is not fx or master")
+    name = " ".join(str(name).split())
+    for what, word, pat in (("name", name, r"[^\s\"#]+(?: [^\s\"#]+)*"), ("value", value, r"[^\s\"#]+")):
+        if not re.fullmatch(pat, word):
+            raise SongError(f"{sec} NAME VALUE: the {what} '{word}' is not words of letters, digits and signs")
+    rows, nl = _load(path)
+    st = _statements(rows)
+    mine = [(i, k, w) for i, k, w, _ in st if k in ("fx", "master") and len(w) >= 3]
+    got = _fxinfo(Song(name=path.name), names=[(sec, name)] + [(k, " ".join(w[1:-1])) for _, k, w in mine])
+    if isinstance(got[0], str):
+        raise SongError(f"{path}: {got[0]}")
+    full = got[0]["name"]
+    known = [(i, (g["section"], g["name"])) for (i, _, _), g in zip(mine, got[1:]) if isinstance(g, dict)]
+    same = [i for i, k in known if k == (sec, full)]
+    comps = [i for i, k in known if k == ("master", "COMP")]        # COMP sets its details: a line of one above
+    details = [i for i, k in known if k[0] == "master" and k[1] in COMP_DETAILS]   # it does nothing
+    how = "replaced" if same else "added"
+    if same:
+        _replace(rows, same[-1], 1, f"{full} {value}")      # (the last one is what applies; a short name made whole)
+        if sec == "master" and full in COMP_DETAILS and comps and comps[-1] > same[-1]:
+            row = rows.pop(same[-1])                        # below the COMP, so that it applies; its comment goes along
+            if not rows[comps[-1] - 1][1]:                  # (the COMP was the last line, with no newline)
+                rows[comps[-1] - 1][1], row[1] = row[1] or nl, ""
+            rows.insert(comps[-1], row)
+            how = "moved below master COMP, which sets it"
+    else:
+        after = [i for i, _, _ in mine] or [i for i, k, _, _ in st if k == "sound"] \
+            or [i for i, k, _, _ in st if k == "tempo"]
+        if (sec, full) == ("master", "COMP") and details:  # above the details, so that they still apply
+            _insert(rows, details[0], [_indent(rows, details[0]) + f"{sec} {full} {value}"], nl)
+            named = list(dict.fromkeys(k[1] for i, k in known if i in details))
+            how = f"added above the song's {' and '.join(named)}, so that " \
+                + ("they still apply" if len(named) > 1 else "it still applies")
+        elif after:
+            _insert(rows, after[-1] + 1, [_indent(rows, after[-1]) + f"{sec} {full} {value}"], nl)
+        else:
+            at = 0
+            while at < len(rows) and rows[at][0].lstrip().startswith("#"):
+                at += 1
+            _insert(rows, at, [f"{sec} {full} {value}"], nl)
+    _commit(path, rows)
+    return f"{path}: {sec} {full} {value} ({how})"
+
+
+def fx_params(path=None, base=None):
+    """Every FX and master param of a song (on BASE), a backup or (no PATH) BASE or the factory project: name, value,
+    what it takes and the screen's readout, as text."""
+    if path is None:
+        sg = Song(name=str(base or "the factory project"))
+    elif Path(path).suffix.lower() == ".x0b":
+        if base:
+            raise SongError("a backup is read as it is: base goes with a song")
+        sg, base = Song(name=Path(path).name), path
+    else:
+        try:
+            sg = parse(Path(path).read_text("utf-8"), Path(path).name)
+        except (OSError, UnicodeDecodeError) as e:
+            raise SongError(f"{path}: {e}") from None
+    out = [f"{'':7}{'NAME':15} {'VALUE':>6}  {'SCREEN':8}  TAKES"]
+    for g in _fxinfo(sg, base):
+        shown = g["labels"][g["value"]] if g["labels"] and g["value"] <= g["max"] else str(g["value"])
+        takes = " ".join(g["labels"]) + f" (or 0..{g['max']})" if g["labels"] else f"0..{g['max']}"
+        takes += " or DIGI (0)" if g["name"] == "DELAY TAPE" else ""
+        out.append(f"{g['section']:7}{g['name']:15} {shown:>6}  {g['readout']:8}  {takes}")
+    return "\n".join(out) + "\n"
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="x0x_song.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -852,6 +1006,12 @@ def main(argv):
     sp.add_argument("--tempo", type=float)
     sp.add_argument("--parts", type=lambda v: v.split(","), metavar="P,P")
     sp.add_argument("--click", action="store_true")
+    for sec in ("fx", "master"):
+        sp.add_argument("--" + sec, action="append", default=[], metavar="'NAME=V'",
+                        help=f"a {sec} param for this render only (again for more)")
+    sp = sub.add_parser("fx")
+    sp.add_argument("file", nargs="?")
+    sp.add_argument("--base", metavar="X0B")
     sp = sub.add_parser("generate")
     for name, kind in (("root", str), ("scale", str), ("length", int), ("octaves", int), ("seed", int),
                        ("density", int), ("accent", int), ("slide", int)):
@@ -859,8 +1019,18 @@ def main(argv):
     a = ap.parse_args(argv[1:])
     try:
         if a.cmd == "render":
-            wav, notes = render(a.file, a.outdir, a.base, a.patterns, a.rows, a.bars, a.tempo, a.parts, a.click)
+            over = {}
+            for sec in ("fx", "master"):
+                for kv in getattr(a, sec):
+                    if "=" not in kv:
+                        raise SongError(f"--{sec} '{kv}': NAME=VALUE")
+                    k, v = kv.rsplit("=", 1)
+                    over.setdefault(sec, {})[k] = v
+            wav, notes = render(a.file, a.outdir, a.base, a.patterns, a.rows, a.bars, a.tempo, a.parts, a.click,
+                                over.get("fx"), over.get("master"))
             print("\n".join([str(wav)] + notes))
+        elif a.cmd == "fx":
+            sys.stdout.write(fx_params(a.file, a.base))
         elif a.cmd == "generate":
             chart, seed = line_generate(**{k: v for k, v in vars(a).items() if k != "cmd" and v is not None})
             print(f"seed {seed}: {chart}")

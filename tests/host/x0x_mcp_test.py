@@ -93,9 +93,9 @@ try:
     r = send("tools/list")
     tools = {t["name"]: t for t in r["result"]["tools"]}
     want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render",
-            "song_build", "song_import", "song_show", "line_write", "sound_set", "render", "listen", "listen_stop",
-            "line_generate"}
-    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the fifteen tools")
+            "song_build", "song_import", "song_show", "line_write", "sound_set", "fx_set", "fx_params", "render",
+            "listen", "listen_stop", "line_generate"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the seventeen tools")
 
     r = send("nonsense")
     check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
@@ -243,10 +243,26 @@ try:
         check(not r["result"]["isError"] and "line 303B  A1 . A2" in song.read_text("utf-8"), "line_write writes")
         r = call("sound_set", {"song": str(song), "part": "303A", "name": "Cutoff", "value": 12})
         check(not r["result"]["isError"] and "sound 303A Cutoff 12" in song.read_text("utf-8"), "sound_set writes")
+        r = call("fx_set", {"song": str(song), "section": "fx", "name": "decay", "value": 20})
+        check(not r["result"]["isError"] and "fx REVERB DECAY 20" in song.read_text("utf-8"), "fx_set writes")
+        r = call("fx_set", {"song": str(song), "section": "master", "name": "RATIO", "value": "4:1"})
+        check(not r["result"]["isError"] and "master RATIO 4:1" in song.read_text("utf-8"), "fx_set takes a label")
+        was = song.read_bytes()
+        r = call("fx_set", {"song": str(song), "section": "fx", "name": "TONE", "value": 3})
+        check(r["result"]["isError"] and "REVERB TONE or DELAY TONE?" in said(r) and song.read_bytes() == was,
+              "a refused fx_set is an error and the file is as it was")
+        r = call("fx_params", {"path": str(song)})
+        check(not r["result"]["isError"] and len(said(r).splitlines()) == 26 and "4:1" in said(r)
+              and "PING WIDTH" in said(r), "fx_params lists the 25 with the song's values")
+        r = call("fx_params", {})
+        check(not r["result"]["isError"] and "REVERB DECAY" in said(r), "fx_params of the factory project")
         for name, args in (("line_write", {"song": str(song), "pattern": "1", "part": "303A", "chart": "C2"}),
                            ("sound_set", {"song": str(song), "part": "303A", "name": "Cutoff"}),
                            ("song_show", {"path": str(Path(td) / "none.x0s")}),
-                           ("song_build", {"song": str(song), "out": str(x0b), "overwrite": "yes"})):
+                           ("song_build", {"song": str(song), "out": str(x0b), "overwrite": "yes"}),
+                           ("fx_set", {"song": str(song), "section": "fx", "name": "DECAY"}),
+                           ("fx_set", {"song": str(song), "section": "fx", "name": "DECAY", "value": True}),
+                           ("fx_params", {"path": str(song), "extra": 1})):
             check(call(name, args).get("error", {}).get("code") == -32602, f"bad arguments to {name} are -32602")
 
     # render, on made-up songs
@@ -270,6 +286,17 @@ try:
           "patterns in turn, past a row's 8 repeats, one part heard")
     r = call("render", {"song": madeup, "patterns": [2], "bars": 1, "parts": ["303b", "303B"]})
     check(said(r).splitlines()[1].endswith("only 303B"), "a part named twice is said once")
+    plain = call("render", {"song": madeup, "patterns": [1], "bars": 1})
+    over = call("render", {"song": madeup, "patterns": [1], "bars": 1, "fx": {"REVERB DECAY": 0},
+                           "master": {"COMP": 100, "RATIO": "INF"}})
+    check(not over["result"]["isError"] and "for this render: fx REVERB DECAY 0, master COMP 100, master RATIO INF"
+          in said(over) and wav_of(over).read_bytes() != wav_of(plain).read_bytes(),
+          "render with fx and master settings: said, and heard")
+    r = call("render", {"song": madeup, "patterns": [1], "bars": 1, "fx": {"TONE": 1}})
+    check(r["result"]["isError"] and "REVERB TONE or DELAY TONE?" in said(r), "render refuses a name of two")
+    for bad in ({"fx": ["DECAY", 0]}, {"master": {"COMP": True}}, {"fx": {"DECAY": 1.5}}):
+        check(call("render", dict(bad, song=madeup, patterns=[1])).get("error", {}).get("code") == -32602,
+              f"bad fx / master arguments: -32602 ({json.dumps(bad)})")
 
     with tempfile.TemporaryDirectory() as td:
         song = Path(td) / "one.x0s"

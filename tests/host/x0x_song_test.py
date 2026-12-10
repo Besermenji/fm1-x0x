@@ -238,6 +238,67 @@ for cmd, why in [("pattern 33", "pattern N"), ('steps 303A "C2 H2"', "bad step")
     rc, out = sim_script(cmd + "\n")
     check(rc == 2 and re.search(r"^line 2: .*" + re.escape(why), out, re.M), f"simulator refuses '{cmd}' ({why})")
 
+# ------------------------------------------------------------------ FX and master (#34) ---
+refused("fx DECAY\n", 1, "fx NAME VALUE")
+refused("tempo 120\nmaster\n", 2, "master NAME VALUE")
+refused('fx "REVERB DECAY" 3\n', 1, "no quotes")
+refused("# c\nfx FOO 1\n", 2, "fx: no param 'FOO'", sim=True)
+refused("fx TONE 3\n", 1, "fx TONE: REVERB TONE or DELAY TONE?", sim=True)
+refused("fx LOW CUT 3\n", 1, "REV LOW CUT or DLY LOW CUT?", sim=True)
+refused("fx DRIVE 3\n", 1, "DRIVE is a master param", sim=True)
+refused("master DECAY 3\n", 1, "REVERB DECAY is an fx param", sim=True)
+refused("fx REVERB DECAY 128\n", 1, "'128' is not 0..127", sim=True)
+refused("fx TIME 1/7\n", 1, "or a label: 1/32", sim=True)
+refused("master LIMIT MAYBE\n", 1, "or a label: OFF ON", sim=True)
+refused("fx TAPE ANALOG\n", 1, "is not 0..127 or DIGI", sim=True)
+refused("master RATIO 10\n", 1, "is not 0..9", sim=True)
+
+def dumpfx(sg):
+    return [ln for ln in xs.run(sg, ["dumpfx"]).splitlines() if ln.startswith(("fx ", "mst "))]
+
+
+# the end of only one name does, in any case; TAPE takes DIGI; the master's knobs by their screen names
+short = xs.parse("fx decay 11\nfx TIME 1/4\nfx Feedback 12\nfx tape 90\nfx WIDTH 13\nmaster comp 0\n"
+                 "master ratio 4:1\n", "short.x0s")
+got = dumpfx(short)
+check({"fx REVERB DECAY 11", "fx DELAY TIME 1/4", "fx DELAY FEEDBACK 12", "fx DELAY TAPE 90", "fx PING WIDTH 13",
+       "mst COMP 0", "mst RATIO 4:1"} <= set(got), "short names: DECAY TIME FEEDBACK TAPE WIDTH, any case")
+check("fx DELAY TAPE 0" in dumpfx(xs.parse("fx DELAY TAPE DIGI\n", "digi.x0s")), "TAPE DIGI is 0")
+refused("fx RETURN 3\n", 1, "REV RETURN or DLY RETURN?", sim=True)
+
+# every param from fxinfo at its max (a switch: its last label), read back; then dumpfx's lines give it again
+info = xs._fxinfo(xs.Song(name="factory"))
+names = [(g["section"], g["name"]) for g in info]
+check(len(info) == 25 and names[0] == ("fx", "REVERB DECAY") and names[-1] == ("master", "VOLUME")
+      and len({n for _, n in names}) == 25, f"fxinfo: 11 fx and 14 master params, in the table's order ({len(info)})")
+top = "".join(f"{g['section']} {g['name']} {g['labels'][-1] if g['labels'] else g['max']}\n" for g in info)
+got = dumpfx(xs.parse(top, "top.x0s"))
+want = [f"{'fx' if g['section'] == 'fx' else 'mst'} {g['name']} {g['labels'][-1] if g['labels'] else g['max']}"
+        for g in info]
+check(got == want, "every fx and master name taken at its max and read back")
+for g in xs._fxinfo(xs.parse(top, "top.x0s")):
+    if g["value"] != g["max"]:
+        check(False, f"{g['name']} at its max: {g['value']}")
+back = "".join(("master" + ln[3:] if ln.startswith("mst ") else ln) + "\n" for ln in got)
+check(dumpfx(xs.parse(back, "back.x0s")) == got, "dumpfx's lines build the same FX and master again")
+
+# COMP sets THRESH RATIO MAKEUP as its knob does; a THRESH after it wins
+comp = dict(ln.split(" ", 1)[1].rsplit(" ", 1) for ln in dumpfx(xs.parse("master COMP 100\n", "c.x0s")))
+plain = dict(ln.split(" ", 1)[1].rsplit(" ", 1) for ln in dumpfx(xs.Song(name="factory")))
+check(all(comp[n] != plain[n] for n in ("THRESH", "MAKEUP")), "COMP sets its hidden details (THRESH, MAKEUP)")
+later = dict(ln.split(" ", 1)[1].rsplit(" ", 1) for ln in dumpfx(xs.parse("master COMP 100\nmaster THRESH 20\n", "c.x0s")))
+check(later["THRESH"] == "20" and later["COMP"] == "100" and later["MAKEUP"] == comp["MAKEUP"],
+      "a THRESH after COMP wins")
+
+# the simulator refuses the same on its own; fxinfo prints a refused name and goes on
+for cmd, why in [("fx TONE 3", "REVERB TONE or DELAY TONE?"), ("mst DECAY 1", "an fx param"), ("fx", "fx NAME VALUE"),
+                 ("mst LIMIT 2", "is not 0..1"), ("fxinfo nope X", "fxinfo [fx|master NAME...]")]:
+    rc, out = sim_script(cmd + "\n")
+    check(rc == 2 and re.search(r"^line 2: .*" + re.escape(why), out, re.M), f"simulator refuses '{cmd}' ({why})")
+rc, out = sim_script("fxinfo fx TONE\nfxinfo master thresh\n")
+check(rc == 0 and out.startswith("?\tfx TONE: REVERB TONE or DELAY TONE?\nmaster\tTHRESH\t127\t-\t"),
+      "fxinfo NAME: the refusal, then the param")
+
 # any whitespace separates words (a form feed too), and tempo takes exactly what it says
 rc, out = sim_script("tempo\f120.5\ndumpsong\ntempo 20\nexpect tempo 20\ntempo 275.0\nexpect tempo 275\n")
 check(rc == 0 and "tempo 120.5" in out, "tempo, a form feed between words, and the two ends of the range")

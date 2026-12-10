@@ -6,7 +6,8 @@
  - what a song does not name stays as its base has it (PC map, knob motion, song, sounds, lines);
  - refused edits leave the file as it was; a base of another format or a damaged one, an existing OUT and a project
    too big for the memory are refused;
- - line_write and sound_set keep the file's comments and layout; show and the command line.
+ - line_write, sound_set and fx_set keep the file's comments and layout; show and the command line;
+ - FX and master statements: build -> import, fx_set and fx_params, and renders with one-off FX settings.
 Needs build/host/x0x_host (run after host-build)."""
 import random
 import struct
@@ -121,6 +122,91 @@ def tests(d):
             "no param 'Cutoff'", "sound_set of a chord knob on an FM part")
     check(path.read_text("utf-8").splitlines() == ["sound STAB Engine Bell", "sound STAB Mod 2"],
           "sound_set puts Engine before the part's params")
+
+    # ------------------------------------------------------------------ FX and master (#34) ---
+    # build -> import gives the same FX and master: COMP brings THRESH RATIO MAKEUP, a THRESH after it stays its own
+    fxs = xs.parse("sound 303A Cutoff 30\nfx DECAY 12\nfx DELAY TIME 1/4\nfx TAPE DIGI\nfx PING WIDTH 90\n"
+                   "master COMP 100\nmaster THRESH 20\nmaster LIMIT OFF\nmaster DIST SAT\n", "fxs.x0s")
+    check("8 fx/master params" in xs.names(fxs), f"names counts the fx and master lines: {xs.names(fxs)}")
+    xs.build(fxs, d / "fx1.x0b")
+    text = xs.import_(d / "fx1.x0b")
+    got = [ln for ln in text.splitlines() if ln.startswith(("fx ", "master "))]
+    check(got == ["fx REVERB DECAY 12", "fx DELAY TIME 1/4", "fx DELAY TAPE 0", "fx PING WIDTH 90", "master COMP 100",
+                  "master THRESH 20", "master RATIO " + xs.dump(d / "fx1.x0b").fx[("master", "RATIO")],
+                  "master MAKEUP " + xs.dump(d / "fx1.x0b").fx[("master", "MAKEUP")], "master LIMIT OFF",
+                  "master DIST SAT"], f"the import names the FX and master that differ, COMP with its details: {got}")
+    check("FX" not in text.split("does not carry:")[1].splitlines()[0], "an import no longer says it drops FX")
+    check(text.index("sound 303A Cutoff 30") < text.index("fx REVERB DECAY 12"), "fx and master lines follow the sounds")
+    xs.build(xs.parse(text, "fx2"), d / "fx2.x0b")
+    check(objects(d / "fx1.x0b") == objects(d / "fx2.x0b") and xs.dump(d / "fx1.x0b").fx == xs.dump(d / "fx2.x0b").fx,
+          "FX and master: build, import, build: the same six objects")
+    on_base = xs.import_(d / "fx1.x0b", d / "fx1.x0b")
+    check(not any(ln.startswith(("fx ", "master ")) for ln in on_base.splitlines()), "on itself, an import names no FX")
+
+    # fx_set: a short name written whole, then replaced in place (its comment kept); refusals leave the bytes as they were
+    path = d / "fxset.x0s"
+    path.write_text("# my song\ntempo 120\nsound 303A Cutoff 40\n\npattern 1\n  line 303A C2 . C2 .\n", "utf-8")
+    check("added" in xs.fx_set(path, "fx", "decay", 30), "fx_set adds")
+    xs.fx_set(path, "master", "RATIO", "4:1")
+    check(path.read_text("utf-8").splitlines()[3:5] == ["fx REVERB DECAY 30", "master RATIO 4:1"],
+          "fx_set writes the whole name, after the sounds")
+    path.write_text(path.read_text("utf-8").replace("fx REVERB DECAY 30", "  FX Decay 30   # dark"), "utf-8")
+    check("replaced" in xs.fx_set(path, "FX", "REVERB DECAY", 99), "fx_set replaces")
+    check(path.read_text("utf-8").splitlines()[3] == "  FX REVERB DECAY 99   # dark",
+          "the line it replaced keeps its indent and comment, the short name made whole")
+    was = path.read_bytes()
+    for args, want in [(("fx", "TONE", 3), "REVERB TONE or DELAY TONE?"), (("fx", "DECAY", 128), "is not 0..127"),
+                       (("master", "DECAY", 3), "an fx param"), (("fx", "TIME", "1/7"), "or a label"),
+                       (("mix", "DECAY", 3), "fx or master"), (("fx", "DECAY", "1 2"), "the value"),
+                       (("fx", 'DE"CAY', 1), "the name")]:
+        refused(lambda: xs.fx_set(path, *args), want, f"fx_set {args}")
+    check(path.read_bytes() == was, "a refused fx_set leaves the file byte for byte as it was")
+    refused(lambda: xs.fx_set(d / "notes.txt", "fx", "DECAY", 5), ".x0s", "fx_set into notes.txt")
+
+    # COMP sets THRESH RATIO MAKEUP: fx_set keeps the line it writes where it applies
+    def fx_of(text, k):
+        return xs.dump(None, xs.parse(text, "comp.x0s")).fx[("master", k)]
+    comp = d / "comp.x0s"
+    for end in ("\n", ""):
+        comp.write_text("master THRESH 20   # mine\nmaster COMP 100" + end, "utf-8")
+        msg = xs.fx_set(comp, "master", "THRESH", 5)
+        text = comp.read_text("utf-8")
+        check("moved below master COMP" in msg and text == "master COMP 100\nmaster THRESH 5   # mine" + end
+              and fx_of(text, "THRESH") == "5", f"a THRESH above the COMP moves below it, comment and all: {text!r}")
+    comp.write_text("master THRESH 20\nmaster MAKEUP 10\n", "utf-8")
+    msg = xs.fx_set(comp, "master", "COMP", 60)
+    text = comp.read_text("utf-8")
+    check("above the song's THRESH and MAKEUP" in msg and text.splitlines()[0] == "master COMP 60"
+          and fx_of(text, "THRESH") == "20" and fx_of(text, "MAKEUP") == "10",
+          f"a new COMP goes above the song's THRESH and MAKEUP, so they still apply: {msg}")
+    check(xs.song_text(xs.parse("master THRESH 5\nmaster COMP 50\nmaster THRESH 10\n")).splitlines()
+          == ["master COMP 50", "master THRESH 10"], "song_text puts a param said twice where its last line is")
+
+    # fx_params: every param, of a song, a backup and the factory's
+    listing = xs.fx_params(path)
+    check(len(listing.splitlines()) == 26 and "REVERB DECAY" in listing and "VOLUME" in listing
+          and " 99 " in listing.splitlines()[1] and "4:1" in listing, "fx_params lists the 25 with the song's values")
+    check("DIST" in xs.fx_params(d / "fx1.x0b") and "SAT" in xs.fx_params(d / "fx1.x0b"), "fx_params of a backup")
+    check(" 73 " in xs.fx_params().splitlines()[1], "fx_params of the factory project")
+
+    # renders: the reverb's DECAY is heard; one-off settings are heard and leave the song file alone
+    rv = d / "rv.x0s"
+    rv.write_bytes(Path(SONGS / "roundtrip.x0s").read_bytes())
+    wavs = {}
+    for v in (0, 127):
+        xs.fx_set(rv, "fx", "REVERB DECAY", v)
+        wavs[v] = xs.render(rv, d / f"rv{v}", patterns=[1], bars=1)[0].read_bytes()
+    check(wavs[0] != wavs[127], "a render with REVERB DECAY 0 differs from one at 127")
+    was = rv.read_bytes()
+    wav, notes = xs.render(rv, d / "over", patterns=[1], bars=1, fx={"DECAY": 0}, master={"VOLUME": 20})
+    check(wav.read_bytes() != wavs[127] and rv.read_bytes() == was, "an override render differs; the file is unchanged")
+    check(any("fx DECAY 0" in n and "master VOLUME 20" in n for n in notes), f"the render says what it set: {notes}")
+    refused(lambda: xs.render(rv, d / "early", patterns=[1], bars=1, fx={"TONE": 3}), "REVERB TONE or DELAY TONE?",
+            "an override with a name of two")
+    check(not (d / "early").exists(), "a refused override is refused before the render starts")
+    refused(lambda: xs.render(rv, d / "over", patterns=[1], bars=1, master={"VOLUME": "1\nwav x"}), "the value",
+            "an override that would be two commands")
+    check(rv.read_bytes() == was, "and refused, the file is unchanged too")
 
     # the shown pattern is not part of a project: a song ending on another pattern builds the same file
     xs.build(xs.parse(Path(SONGS / "roundtrip.x0s").read_text("utf-8") + "\npattern 30\n"), d / "rt30.x0b")
