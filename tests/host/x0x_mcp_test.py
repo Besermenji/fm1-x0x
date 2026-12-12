@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+import fm1_play                                  # noqa: E402
 import x0x_backup                                # noqa: E402
 import x0x_mcp                                   # noqa: E402  (the pieces that can be checked without a process)
 import x0x_song                                  # noqa: E402
@@ -95,8 +96,9 @@ try:
     tools = {t["name"]: t for t in r["result"]["tools"]}
     want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render",
             "song_build", "song_import", "song_show", "line_write", "sound_set", "fx_set", "fx_params", "render",
-            "listen", "listen_stop", "line_generate", "fm1_identify", "fm1_backup", "fm1_restore"}
-    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the twenty tools")
+            "listen", "listen_stop", "line_generate", "fm1_identify", "fm1_backup", "fm1_restore", "fm1_audition",
+            "fm1_pattern", "fm1_cc", "fm1_panic"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the twenty-four tools")
 
     r = send("nonsense")
     check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
@@ -543,6 +545,261 @@ try:
         r = call("fm1_restore", {"x0b": str(bad)})
         check(r["result"]["isError"] and calls() == [] and image() == base.read_bytes(),
               "fm1_restore of a cut file: refused before any MIDI")
+
+        # ---- playing: fm1_audition, fm1_pattern, fm1_cc, fm1_panic. The fake port keeps every message in sent.log
+        slog = dev / "sent.log"
+
+        def sent():
+            """[(seconds on the clock or None for 'closed', 'status data...')] of what the fake port took"""
+            if not slog.exists():
+                return []
+            return [(None, "closed") if ln == "closed" else (float(ln.split(" ", 1)[0]), ln.split(" ", 1)[1])
+                    for ln in slog.read_text().splitlines()]
+
+        def wait_closed(k, secs=15):
+            end = time.time() + secs
+            while time.time() < end and sum(1 for t, _ in sent() if t is None) < k:
+                time.sleep(0.02)
+            return sum(1 for t, _ in sent() if t is None) >= k
+
+        def msgs():
+            return [m for t, m in sent() if t is not None]
+
+        def fresh():
+            slog.unlink(missing_ok=True)
+
+        setdev()
+        chart = "C2^~ E2 - . G2 -~ C3^ . D2^~ D2"                      # accents, slides, ties and a rest
+        want_ev, want_end = fm1_play.chart_events(x0x_song.chart_parse(chart), 275, 2)
+        fresh()
+        t0 = time.time()
+        r = call("fm1_audition", {"part": "303A", "chart": chart, "tempo": 275, "loops": 4})
+        back = time.time() - t0
+        check(not r["result"]["isError"] and "playing 303A on channel 2 (GLO's default" in said(r) and ", port X0X FM-1" in said(r)
+              and "10 steps" in said(r) and "4 loops" in said(r) and "Nothing is written" in said(r)
+              and "stop it first" in said(r), "fm1_audition: what plays, on which channel and port, nothing written to the FM-1")
+        check(back < want_end * 4 * 0.5, f"fm1_audition returns while the line plays on ({back:.2f} s of {want_end * 4:.2f} s)")
+        check(wait_closed(1), "the line ends by itself and the port is closed")
+        got = sent()
+        ev4, _ = fm1_play.chart_events(x0x_song.chart_parse(chart), 275, 2, loops=4)
+        names = [" ".join(f"{b:02X}" for b in m) for _, m in ev4]
+        check([m for t, m in got if t is not None] == names, "the notes sent are the chart's: order, notes and velocities (127 on an accent)")
+        ts = [t for t, _ in got if t is not None]
+        err = sorted(abs((a - ts[0]) - (e[0] - ev4[0][0])) for a, e in zip(ts, ev4))
+        check(err[len(err) // 2] < 0.005 and err[-1] < 0.1,
+              f"... each at its time: {err[len(err) // 2] * 1000:.1f} ms off in the median, {err[-1] * 1000:.1f} at worst (a busy machine)")
+        check(any(m == "91 24 7F" for m in names) and any(m.startswith("81 ") for m in names)
+              and all(int(m.split()[0], 16) < 0xF0 for m in names), "accents and note-offs are among them, and no byte of a system message")
+        check(calls()[-1] == "fm1_play play", "it ran as a subprocess of fm1_play.py on X0X_MIDI_PYTHON")
+
+        # a call while another still plays: the first is stopped (notes let go), then the second
+        fresh()
+        long = "C2 - - - - - - - - - - - - - - -"
+        r = call("fm1_audition", {"part": "303A", "chart": long, "tempo": 60})
+        time.sleep(0.4)
+        r2 = call("fm1_audition", {"part": "303B", "chart": "G2 . . .", "tempo": 275, "transpose": 12})
+        check(not r["result"]["isError"] and not r2["result"]["isError"] and "The line before it was stopped" in said(r2)
+              and "on channel 3" in said(r2) and "transposed +12" in said(r2), "a new fm1_audition stops the one still playing")
+        check(wait_closed(2), "both ports are closed")
+        m = msgs()
+        k = m.index("B1 7B 00")
+        check(m[0] == "91 24 5A" and m[1:k] == ["81 24 00"] and m[k + 1] == "92 37 5A",
+              "the first line's note is let go (and all notes off sent) before the second line's first note")
+        check(m[-1] == "82 37 00" and 4.0 > sent()[-2][0] - sent()[0][0], "the first line did not play on to its end")
+
+        # fm1_panic: stops it, and note-offs on the part channels
+        fresh()
+        r = call("fm1_audition", {"part": "STAB", "chart": long, "tempo": 60})
+        time.sleep(0.3)
+        r2 = call("fm1_panic", {})
+        check(not r2["result"]["isError"] and "stopped what this server was playing (an audition)" in said(r2)
+              and "channels 2, 3, 4, 5, 6" in said(r2) and "not touched" in said(r2), "fm1_panic stops the audition and says what it sent")
+        m = msgs()
+        for ch in range(2, 7):
+            c = ch - 1
+            check(f"B{c} 78 00" in m and f"B{c} 7B 00" in m and all(f"8{c:X} {n:02X} 00" in m for n in range(128)),
+                  f"fm1_panic: all sound off, all notes off and a note-off for every note on channel {ch}")
+        n = len(m)
+        time.sleep(0.6)
+        check(len(msgs()) == n and sum(1 for t, _ in sent() if t is None) >= 2, "the audition sends nothing after the panic")
+        fresh()
+        r = call("fm1_panic", {"channels": [10]})
+        check(not r["result"]["isError"] and "nothing" not in said(r) and msgs()[0] == "B9 78 00" and len(msgs()) == 130,
+              "fm1_panic with channels: only those")
+        check(call("fm1_panic", {"channels": [0]}).get("error", {}).get("code") == -32602, "a channel is 1-16")
+        check(call("fm1_panic", {"channels": []}).get("error", {}).get("code") == -32602 and len(msgs()) == 130,
+              "fm1_panic with no channels is refused, not turned into the default ones")
+
+        # fm1_cc
+        fresh()
+        r = call("fm1_cc", {"part": "303A", "name": "cutoff", "value": 64})
+        check(not r["result"]["isError"] and msgs() == ["B1 10 40"] and "half way between closed and open" in said(r)
+              and "303A CUTOFF = 64/127 (50 %)" in said(r) and "channel 2" in said(r) and "keeps the value" in said(r),
+              "fm1_cc: CC 16 on channel 2, and the answer in musical words")
+        fresh()
+        for part, name, ch, num in (("303B", "Resonance", 3, 17), ("303A", "env mod", 2, 18), ("303B", "decay", 3, 19),
+                                    ("303A", "accent", 2, 20), ("303B", "drive", 3, 22)):
+            call("fm1_cc", {"part": part, "name": name, "value": 100})
+        check(msgs() == ["B2 11 64", "B1 12 64", "B2 13 64", "B1 14 64", "B2 16 64"],
+              "fm1_cc: resonance 17, env mod 18, decay 19, accent 20 and drive 22, each on its part's channel")
+        fresh()
+        r = call("fm1_cc", {"part": "STAB", "name": "mod", "value": 127, "channel": 9})
+        check(msgs() == ["B8 10 7F"] and "MOD on FM" in said(r) and "CUTOFF on the STAB's Chord engine" in said(r),
+              "fm1_cc: a STAB's CC, a channel given, and that the engine decides what CC 16 is")
+        fresh()
+        r = call("fm1_cc", {"part": "STAB", "name": "shape", "value": 64})
+        check(msgs() == ["B3 14 40"] and "chord fifth" in said(r), "fm1_cc: SHAPE is a chord")
+        n = len(msgs())
+        r = call("fm1_cc", {"part": "303A", "name": "wobble", "value": 1})
+        check(r["result"]["isError"] and "CUTOFF" in said(r) and "DRIVE" in said(r) and len(msgs()) == n,
+              "fm1_cc: an unknown name says which there are, and sends nothing")
+        for bad in ({"part": "303A", "name": "cutoff"}, {"part": "303A", "name": "cutoff", "value": 1, "move": {"from": 0, "to": 1, "seconds": 1}},
+                    {"part": "303A", "name": "cutoff", "value": 128}, {"part": "SUB", "name": "cutoff", "value": 1},
+                    {"part": "303A", "name": "cutoff", "move": {"from": 0, "to": 1}}, {"part": "303A", "name": "cutoff", "value": 1, "bytes": [248]}):
+            check(call("fm1_cc", bad).get("error", {}).get("code") == -32602, f"fm1_cc refuses {sorted(bad)}")
+        check(len(msgs()) == n, "... and sends nothing")
+        fresh()
+        r = call("fm1_cc", {"part": "303A", "name": "cutoff", "move": {"from": 10, "to": 13, "seconds": 0.6}})
+        check(not r["result"]["isError"] and "sweeping 303A CUTOFF from almost fully closed (10) to almost fully closed (13) over 0.6 s" in said(r),
+              "fm1_cc move: returns at once, in words")
+        check(wait_closed(1), "the sweep ends by itself")
+        check(msgs() == ["B1 10 0A", "B1 10 0B", "B1 10 0C", "B1 10 0D"], "the sweep: a CC for each value, in order")
+        fresh()
+        call("fm1_cc", {"part": "303A", "name": "cutoff", "move": {"from": 0, "to": 127, "seconds": 20}})
+        time.sleep(0.5)
+        r = call("fm1_panic", {})
+        check("a sweep" in said(r), "fm1_panic stops a sweep too")
+        n = len(msgs())
+        time.sleep(0.5)
+        check(len(msgs()) == n and n < 20 + 650, "... and it sweeps no more")
+
+        # fm1_pattern: the PC map of a backup (3 -> 1, 4 -> 7), PC IN CH from its settings
+        def with_pc_ch(v):
+            f = td / f"pc{v}.x0b"
+            o = [(i, bytes(d[:26]) + bytes([v]) + bytes(d[27:]) if i == 0 else d) for i, d in objs0]
+            f.write_bytes(x0x_backup.build(o, flags0))
+            return f
+        pc10, pc3 = with_pc_ch(10), with_pc_ch(3)
+        fresh()
+        r = call("fm1_pattern", {"n": 1, "x0b": str(pc10)})
+        check(not r["result"]["isError"] and msgs() == ["C9 03"] and "program change 3 on channel 10" in said(r)
+              and "pattern 1" in said(r) and "note:" not in said(r), "fm1_pattern: the PC the PC map ties to pattern 1, on channel 10")
+        fresh()
+        r = call("fm1_pattern", {"n": 7, "x0b": str(pc10)})
+        check(msgs() == ["C9 04"] and "program change 4" in said(r), "fm1_pattern 7: PC 4")
+        fresh()
+        r = call("fm1_pattern", {"n": 1, "x0b": str(base)})
+        check(msgs() == ["C9 03"] and "PC IN CH is OFF" in said(r), "fm1_pattern: a backup whose PC IN CH is OFF is said")
+        fresh()
+        r = call("fm1_pattern", {"n": 1, "x0b": str(pc3)})
+        check(msgs() == ["C9 03"] and "PC IN CH is 3, not 10" in said(r) and "channel 3" in said(r), "fm1_pattern: PC IN CH on another channel is said")
+        fresh()
+        r = call("fm1_pattern", {"n": 1, "x0b": str(pc3), "channel": 3})
+        check(msgs() == ["C2 03"] and "note:" not in said(r), "fm1_pattern with channel 3: C2")
+        fresh()
+        r = call("fm1_pattern", {"n": 5, "x0b": str(pc10)})
+        check(r["result"]["isError"] and "pattern 5 has no PC" in said(r) and "PC 3 to 1" in said(r) and "PC 4 to 7" in said(r)
+              and msgs() == [], "fm1_pattern: a pattern with no PC says so, shows the map, sends nothing")
+        r = call("fm1_pattern", {"n": 1})
+        check(r["result"]["isError"] and "x0b" in said(r) and "fm1_backup" in said(r) and msgs() == [],
+              "fm1_pattern with no PC map: says what it needs")
+        r = call("fm1_pattern", {"n": 1, "song": str(sg)})
+        check(not r["result"]["isError"] and msgs() == ["C9 03"] and "says nothing of GLO > PC IN CH" in said(r),
+              "fm1_pattern from a song file: PC IN CH is not readable from it, and that is said")
+        fresh()
+        r = call("fm1_pattern", {"n": 1, "song": str(sg), "base": str(pc10)})
+        check(msgs() == ["C9 03"] and "note:" not in said(r), "fm1_pattern from a song on a base: PC IN CH read from the base")
+        for bad in ({"n": 0, "x0b": str(pc10)}, {"n": 33, "x0b": str(pc10)}, {"n": 1, "x0b": str(pc10), "song": str(sg)},
+                    {"n": 1, "base": str(pc10)}, {"n": 1, "x0b": str(pc10), "channel": 17}):
+            check(call("fm1_pattern", bad).get("error", {}).get("code") == -32602, f"fm1_pattern refuses {sorted(bad)}")
+
+        # nothing but channel messages: not one byte F0-FF in all of it, and no way to ask for one
+        every = [m for t, m in sent() if t is not None]
+        for k in ("fm1_audition", "fm1_pattern", "fm1_cc", "fm1_panic"):
+            props = tools[k]["inputSchema"]["properties"]
+            check(not {"bytes", "message", "raw", "sysex", "clock", "start", "stop"} & set(props),
+                  f"{k} has no argument that could carry a message of its own")
+        check(call("fm1_panic", {"bytes": [0xF8]}).get("error", {}).get("code") == -32602, "an unknown argument is refused: no byte F8 gets in")
+        allm = []
+        for d in (ROOT / "build" / "mcp").glob("fm1_*/events.json"):
+            allm += [e[1] for e in json.loads(d.read_text())["events"]]
+        check(allm and all(m[0] < 0xF0 for m in allm), f"the events files of every call hold channel messages only ({len(allm)} messages)")
+
+        # no FM-1 on the Mac: each says so, and sends nothing
+        setdev(present=False)
+        fresh()
+        for name, args in (("fm1_audition", {"part": "303A", "chart": "C2 C2", "tempo": 120}),
+                           ("fm1_pattern", {"n": 1, "x0b": str(pc10)}), ("fm1_cc", {"part": "303A", "name": "cutoff", "value": 5}),
+                           ("fm1_cc", {"part": "303A", "name": "cutoff", "move": {"from": 1, "to": 5, "seconds": 1}}),
+                           ("fm1_panic", {})):
+            r = call(name, args)
+            check(r["result"]["isError"] and "FM-1 not found" in said(r) and "DOREMiDi hub" in said(r)
+                  and "plugged into this Mac" in said(r) and "IAC Driver Bus 1" in said(r), f"{name} with no FM-1 says so: the hub, the Mac, the ports")
+        check(msgs() == [], "... and nothing was sent")
+        setdev()
+        # a chart that is refused sends nothing
+        r = call("fm1_audition", {"part": "303A", "chart": "C2 H4", "tempo": 120})
+        check(r["result"]["isError"] and "bad step" in said(r) and msgs() == [], "fm1_audition: a bad chart is refused, nothing sent")
+        for bad in ({"part": "303A", "chart": "C2", "tempo": 10}, {"part": "303A", "chart": "C2"}, {"part": "303A", "chart": "C2", "tempo": 120, "loops": 0},
+                    {"part": "303A", "chart": "C2", "tempo": 120, "rate": "1/4"}, {"part": "PAD", "chart": "C2", "tempo": 120},
+                    {"part": "303A", "chart": "C2", "tempo": 120, "channel": 0}, {"part": "303A", "chart": "C2", "tempo": 120, "transpose": 25}):
+            check(call("fm1_audition", bad).get("error", {}).get("code") == -32602, f"fm1_audition refuses {bad}")
+        r = call("fm1_audition", {"part": "303A", "chart": "C2 " * 64, "tempo": 20, "loops": 64})
+        check(r.get("error", {}).get("code") == -32602 and "too long" in r["error"]["message"], "fm1_audition: a line of over 300 s is refused")
+        check(msgs() == [], "none of those sent anything")
+
+        # a value on a knob that a sweep is moving stops the sweep; the reply says so (the value must hold)
+        fresh()
+        call("fm1_cc", {"part": "303A", "name": "cutoff", "move": {"from": 0, "to": 127, "seconds": 20}})
+        time.sleep(0.4)
+        r = call("fm1_cc", {"part": "303A", "name": "cutoff", "value": 30})
+        check("sweep that was moving this knob was stopped" in said(r), "fm1_cc value: the sweep on that knob is stopped, and it is said")
+        time.sleep(0.2)
+        n = len(msgs())
+        time.sleep(0.5)
+        check(len(msgs()) == n and msgs()[-1] == "B1 10 1E", "... and the value is the last word: no more sweep after it")
+        fresh()
+        call("fm1_cc", {"part": "303A", "name": "cutoff", "move": {"from": 0, "to": 127, "seconds": 20}})
+        time.sleep(0.3)
+        r = call("fm1_cc", {"part": "303A", "name": "resonance", "value": 30})
+        check("was stopped" not in said(r), "a value on another knob leaves the sweep alone")
+        call("fm1_panic", {})
+        check(call("fm1_audition", {"part": "303A", "chart": "C2 C2", "tempo": 120, "channel": 5}).get("result", {}).get("content", [{}])[0]
+              .get("text", "").find("GLO's default") < 0, "a call that gave the channel does not say it is the default")
+        call("fm1_panic", {})
+        r = call("fm1_audition", {"part": "303B", "chart": "C2 C2", "tempo": 120})
+        check("channel 3 (GLO's default for this part" in said(r), "the reply says the channel is GLO's default, and channel overrides")
+        call("fm1_panic", {})
+
+        # a failed start says that the audition before it was stopped; a player that ended by itself is reaped
+        r = call("fm1_audition", {"part": "303A", "chart": "C2 C2 C2 C2", "tempo": 120})
+        time.sleep(0.2)
+        setdev(present=False)
+        r = call("fm1_audition", {"part": "303A", "chart": "C2 C2", "tempo": 120})
+        check(r["result"]["isError"] and "FM-1 not found" in said(r) and "audition that was playing before it was stopped" in said(r),
+              "a failed fm1_audition says that the one playing before it was stopped")
+        setdev()
+        r = call("fm1_audition", {"part": "303A", "chart": "C2", "tempo": 275})
+        time.sleep(0.8)
+        r = call("fm1_panic", {})
+        check("stopped what this server was playing" not in said(r), "a line that ended by itself is not 'stopped' later (it was reaped)")
+
+        # an audition does not outlive the server: a 12 s line (20 BPM), closed well before its end
+        fresh()
+        r = call("fm1_audition", {"part": "303A", "chart": long, "tempo": 20})
+        time.sleep(0.3)
+        t_stop = time.time()
+        p.stdin.close()
+        p.wait(timeout=10)
+        check(wait_closed(1, 3) and time.time() - t_stop < 5 and msgs()[-2:] == ["81 24 00", "B1 7B 00"],
+              "the server stopping stops the audition (its notes let go), well before the line's end")
+        p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=dict(os.environ, X0X_MIDI_PYTHON=str(midipy), X0X_FAKE_FM1=str(dev),
+                                      X0X_BACKUPS=str(BK)))
+        send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}})
+        send("notifications/initialized", notify=True)
+
 
         old = os.environ.get("X0X_MIDI_PYTHON")
         os.environ["X0X_MIDI_PYTHON"] = str(td / "no-such-python")

@@ -3,8 +3,9 @@
 """X0X MCP server: builds, tests, simulator runs, song files and listening as tools for Claude Code.
 
 JSON-RPC 2.0 over stdio, one JSON object per line. Standard library only. stdout carries protocol and nothing
-else; logs go to stderr. No tool here reaches an FM-1: they build, test, run the host simulator, read and write
-files and play a WAV on this machine (a song's backup is put on the FM-1 by hand, with tools/x0x_backup.py).
+else; logs go to stderr. The tools build, test, run the host simulator, read and write files and play a WAV on this
+machine. Only the fm1_* tools reach an FM-1 on this Mac's USB, each through a subprocess on $X0X_MIDI_PYTHON (a Python with mido): they identify it, back it up, restore a song on it and
+play on it (notes, CCs, program changes: never clock, Start/Stop or SysEx). Claude Code asks before each of them.
 
   python3 tools/x0x_mcp.py            (registered by .mcp.json)
 """
@@ -16,6 +17,7 @@ import json
 import math
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -24,6 +26,7 @@ import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fm1_play  # noqa: E402
 import x0x_backup  # noqa: E402
 import x0x_song  # noqa: E402
 
@@ -32,7 +35,8 @@ OUT_ROOT = ROOT / "build" / "mcp"
 HOST = ROOT / "build" / "host" / "x0x_host"
 DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT = {"host": 300, "firmware": 1800, "tests": 1200, "script": 600, "fm1": 60, "fm1_backup": 120,
-           "fm1_restore": 240}
+           "fm1_restore": 240, "fm1_ready": 15}
+MAX_LINE = 300                                       # seconds of one audition
 
 
 def log(*a):
@@ -467,6 +471,12 @@ def fm1_cli(script, args, timeout, what):
         raise ToolError(f"{what}: cannot run {py} (X0X_MIDI_PYTHON, default python3): {e.strerror or e}. Set it to a "
                         f"Python with mido and python-rtmidi, in the env block of the user settings or the shell, and "
                         f"reconnect this server (/mcp)") from None
+    fm1_fail(rc, out, what, py)
+    return rc, out
+
+
+def fm1_fail(rc, out, what, py):
+    """The failures every fm1_* call has in common, in words: no mido, no FM-1, a playing FM-1. (Returns otherwise.)"""
     if "needs mido" in out:
         raise ToolError(f"{what}: {py} has no mido: set X0X_MIDI_PYTHON to a Python with mido and python-rtmidi "
                         f"(pip install mido python-rtmidi), in the env block of the user settings or the shell, and "
@@ -475,7 +485,6 @@ def fm1_cli(script, args, timeout, what):
         raise ToolError(f"{what}: {NO_FM1}\n" + tail(out, 6))
     if rc == x0x_backup.EXIT["playing"]:
         raise ToolError(f"{what}: {STOP_IT}. Nothing changed.")
-    return rc, out
 
 
 def fm1_identity(what):
@@ -614,6 +623,282 @@ def t_fm1_restore(args):
                         f"playing). Nothing changed. The way-back backup, {way}, is kept.")
     raise ToolError(f"{what}: not restored (exit {rc}):\n" + tail(said, 12) + f"\nthe way-back backup is {way}"
                     + (f"; {built} was built" if is_song else ""))
+
+
+# ----------------------------------------------------------- playing on the FM-1 ---
+# fm1_audition, fm1_pattern, fm1_cc and fm1_panic send notes, CCs and program changes: tools/fm1_play.py, on
+# $X0X_MIDI_PYTHON, keeps the time (one subprocess a call, from an events file kept in build/mcp/). Never clock,
+# Start/Stop or SysEx: it refuses those. A line (fm1_audition) and a sweep (fm1_cc's move) run on in their own
+# subprocess; a new one of the same kind stops the one before; fm1_panic stops both.
+fm1_players = {}                                    # "line" | "move" -> the subprocess playing
+fm1_sweep = {}                                      # the (channel, CC) the sweep in fm1_players["move"] moves
+
+
+def fm1_reap():
+    """Forget the players that have ended by themselves (and reap them: no zombie, no open pipe)."""
+    for k in [k for k, p in fm1_players.items() if p.poll() is not None]:
+        fm1_players.pop(k).stdout.close()
+        fm1_sweep.pop(k, None)
+
+
+def fm1_stop(kind=None):
+    """Stop what this server is playing on the FM-1 (KIND 'line' or 'move'; none: both). The player lets go of its notes
+    as it ends. -> the kinds that were still playing."""
+    fm1_reap()
+    was = []
+    for k in [kind] if kind else list(fm1_players):
+        p = fm1_players.pop(k, None)
+        fm1_sweep.pop(k, None)
+        if p is None:
+            continue
+        if p.poll() is None:
+            was.append(k)
+            p.terminate()
+            try:
+                p.wait(3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait()
+        p.stdout.close()
+    return was
+
+
+def fm1_events_file(events, what):
+    """EVENTS [(seconds, message)] checked (channel messages only) and kept as build/mcp/<what>-.../events.json."""
+    try:
+        ev = fm1_play.check_events(events)
+    except ValueError as e:                         # (fm1_play.Refused too)
+        raise ToolError(f"{what}: {e}. Nothing was sent.") from None
+    f = new_outdir(what) / "events.json"
+    f.write_text(json.dumps({"events": ev}), "utf-8")
+    return f
+
+
+def fm1_send(events, what):
+    """Send EVENTS (all at once, or a moment's worth) and wait for the end -> the port's name."""
+    fm1_reap()
+    f = fm1_events_file(events, what)
+    rc, out = fm1_cli("fm1_play.py", ["play", str(f)], TIMEOUT["fm1"], what)
+    m = re.search(r"^ready (.+) [\d.]+$", out, re.M)
+    if rc or not m or "done" not in out:
+        raise ToolError(f"{what}: not sent (exit {rc}):\n" + tail(out, 10))
+    return m[1]
+
+
+def fm1_start(events, what, kind, sweep=None):
+    """Start playing EVENTS in the background as KIND, in place of the one of that kind -> (the port's name, whether it
+    replaced one). It returns once the port is open and the first message is about to go. SWEEP: the (channel, CC) of a
+    sweep, for fm1_cc to know. The one it replaces is stopped first (two on one port would let go of each other's
+    notes); if the new one does not start, the error says the old one is gone."""
+    f = fm1_events_file(events, what)
+    py = midi_python()
+    replaced = bool(fm1_stop(kind))
+    gone = f"\n(the {'sweep' if kind == 'move' else 'audition'} that was playing before it was stopped)" if replaced else ""
+    try:
+        p = subprocess.Popen([py, str(ROOT / "tools" / "fm1_play.py"), "play", str(f)], cwd=ROOT,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    except OSError as e:
+        raise ToolError(f"{what}: cannot run {py} (X0X_MIDI_PYTHON, default python3): {e.strerror or e}. Set it to a "
+                        f"Python with mido and python-rtmidi, in the env block of the user settings or the shell, and "
+                        f"reconnect this server (/mcp){gone}") from None
+    fm1_players[kind] = p                           # (at once: a stop of the server between here and "ready" finds it)
+    fm1_sweep[kind] = sweep
+    try:
+        got, end = b"", time.monotonic() + TIMEOUT["fm1_ready"]     # (read the pipe itself: a buffered reader would keep
+        while b"\n" not in got and (left := end - time.monotonic()) > 0:   # the rest of an error from communicate)
+            if select.select([p.stdout], [], [], left)[0]:
+                chunk = os.read(p.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                got += chunk
+        m = re.match(r"ready (.+) [\d.]+$", got.split(b"\n")[0].decode("utf-8", "replace").strip())
+        if not m:
+            try:                                    # (an error's first line comes before the process ends)
+                rest = p.communicate(timeout=5)[0]
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                rest = p.communicate()[0]
+            out = (got + rest).decode("utf-8", "replace")
+            fm1_fail(p.returncode, out, what, py)
+            raise ToolError(f"{what}: could not start (exit {p.returncode}):\n" + tail(out, 10))
+    except ToolError as e:
+        fm1_players.pop(kind, None)
+        fm1_sweep.pop(kind, None)
+        raise ToolError(f"{e}{gone}") from None
+    except BaseException:                           # (anything else, the server's own stop included: the player goes too)
+        fm1_stop(kind)
+        raise
+    return m[1], replaced
+
+
+def fm1_part(args):
+    part = re.sub(r"[\s_-]", "", check_str(args, "part", True)).upper()
+    if part not in ("303A", "303B", "STAB"):
+        raise ArgError("part is 303A, 303B or STAB (the SUB and the PAD are not played from here)")
+    return part
+
+
+def chan_said(args):
+    """Words for a reply: the channel is GLO's default, unless the call gave one (the Mac cannot read GLO)."""
+    return "" if args.get("channel") is not None else " (GLO's default for this part: if you set another there, give channel)"
+
+
+def fm1_channel(args, default):
+    ch = check_type(args, "channel", int)
+    if ch is not None and not 1 <= ch <= 16:
+        raise ArgError("channel is 1-16")
+    return default if ch is None else ch
+
+
+def t_fm1_audition(args):
+    reject_unknown(args, ["part", "chart", "tempo", "loops", "rate", "transpose", "channel"])
+    part, chart = fm1_part(args), check_str(args, "chart", True)
+    tempo = args.get("tempo")
+    if isinstance(tempo, bool) or not isinstance(tempo, (int, float)) or not 20 <= tempo <= 275:
+        raise ArgError("tempo is required: a number of BPM, 20-275")
+    loops, tr = check_type(args, "loops", int), check_type(args, "transpose", int)
+    loops = 1 if loops is None else loops
+    rate = check_str(args, "rate") or "1/16"
+    if not 1 <= loops <= 64:
+        raise ArgError("loops is 1-64")
+    if rate not in fm1_play.TICKS:
+        raise ArgError(f"rate is one of {', '.join(fm1_play.TICKS)}")
+    if tr is not None and not -24 <= tr <= 24:
+        raise ArgError("transpose is -24 to 24")
+    ch = fm1_channel(args, fm1_play.PART_CH[part])
+    try:
+        steps = x0x_song.chart_parse(chart)
+    except ValueError as e:
+        raise ToolError(f"fm1_audition: the chart is refused: {e}. Nothing was sent.") from None
+    events, secs = fm1_play.chart_events(steps, float(tempo), ch, rate, loops, tr or 0)
+    if secs > MAX_LINE:
+        raise ArgError(f"{secs:.0f} s is too long: at most {MAX_LINE} s (fewer loops, or a faster tempo)")
+    port, replaced = fm1_start(events, "fm1_audition", "line")
+    return [text(
+        f"playing {part} on channel {ch}{chan_said(args)}, port {port}: "
+        f"{len(steps)} steps, {float(tempo):g} BPM, {rate}, {loops} loop{'s' * (loops > 1)}, {secs:.1f} s"
+        + (", transposed %+d" % tr if tr else "") + (". The line before it was stopped" if replaced else "")
+        + ".\nAn accent is velocity 127 (the others 90); a slide is a note that overlaps the next; a tie holds the note, "
+          "as the FM-1's own NOTES OUT sends a line. It sounds as the part's sound is now on the FM-1. Nothing is "
+          "written to the FM-1. If the TR-8S is running, its notes come in with these: stop it first. It ends by "
+          "itself; fm1_panic stops it.")]
+
+
+def fm1_backup_pc_ch(path):
+    """PC IN CH (0 = OFF, 1-16) in a backup's settings, or None (no settings in it)."""
+    d = dict(x0x_backup.parse(Path(path).read_bytes())[1]).get(0)
+    return d[26] if d and len(d) > 26 and d[26] <= 16 else None
+
+
+def t_fm1_pattern(args):
+    reject_unknown(args, ["n", "x0b", "song", "base", "channel"])
+    n = check_type(args, "n", int, True)
+    if not 1 <= n <= x0x_song.NPAT:
+        raise ArgError(f"n is a pattern, 1-{x0x_song.NPAT}")
+    x0b, song, base = file_arg(args, "x0b", False), file_arg(args, "song", False), file_arg(args, "base", False)
+    if x0b and (song or base):
+        raise ArgError("give x0b, or song (with base): not both")
+    if base and not song:
+        raise ArgError("base goes with song")
+    ch = fm1_channel(args, 10)
+    if not (x0b or song):
+        raise ToolError("fm1_pattern: the PC map is not in the FM-1's reach from here, so I need it: give x0b (a backup "
+                        "of the FM-1's project: fm1_backup writes one) or song (a song file, applied on base, a backup; "
+                        "default the factory project). Nothing was sent.")
+    ensure_host()
+    src = x0b or song
+    try:
+        sg = x0x_song.parse(song.read_text("utf-8"), song.name) if song else None
+        pcs = x0x_song.dump(x0b or base, sg).pcs
+        pc_ch = fm1_backup_pc_ch(x0b or base) if (x0b or base) else None
+    except (x0x_song.SongError, x0x_backup.BackupError, OSError, UnicodeDecodeError) as e:
+        raise ToolError(f"fm1_pattern: {e}") from None
+    got = sorted(pc for pc, pat in pcs.items() if pat == n)
+    if not got:
+        have = sorted((pc, pat) for pc, pat in pcs.items() if pat)
+        listed = ("it maps " + ", ".join(f"PC {pc} to {pat}" for pc, pat in have[:10]) + (" ..." if len(have) > 10 else "")
+                  if have else "its PC map is empty")
+        raise ToolError(f"fm1_pattern: pattern {n} has no PC in the PC map of {src.name}; {listed}. Nothing was sent. "
+                        f"To give it one: GLO > PC MAP on the FM-1, or a `pc N {n}` line in a song and fm1_restore.")
+    pc = got[0]
+    port = fm1_send([(0.0, fm1_play.program_change(ch, pc))], "fm1_pattern")
+    notes = []
+    if pc_ch is None:
+        notes.append((f"{(x0b or base).name} has no readable settings, so I cannot see GLO > PC IN CH" if (x0b or base)
+                      else "a song on the factory base says nothing of GLO > PC IN CH (give base, a backup, to read it)")
+                     + f": it must be {ch}")
+    elif pc_ch == 0:
+        notes.append(f"{(x0b or base).name} says PC IN CH is OFF: the FM-1 ignores this until GLO > PC IN CH is {ch}")
+    elif pc_ch != ch:
+        notes.append(f"{(x0b or base).name} says PC IN CH is {pc_ch}, not {ch}: the FM-1 ignores this one; "
+                     f"call again with channel {pc_ch}")
+    return [text(f"sent program change {pc} on channel {ch}, port {port}: pattern {n} by the PC map of {src.name}"
+                 + (f" (the other PCs for it: {', '.join(map(str, got[1:]))})" if len(got) > 1 else "")
+                 + ".\nThe FM-1 plays the pattern at once when it is stopped, at the next bar when it plays; a song "
+                   "that plays decides itself and ignores it. This is the map as it is in that file: back the FM-1 up "
+                   "again if its PC MAP changed since." + "".join(f"\nnote: {t}" for t in notes))]
+
+
+def t_fm1_cc(args):
+    reject_unknown(args, ["part", "name", "value", "move", "channel"])
+    part, name = fm1_part(args), check_str(args, "name", True)
+    value, move = check_type(args, "value", int), args.get("move")
+    if (value is None) == (move is None):
+        raise ArgError("give exactly one of value, move")
+    try:
+        num, label, low, high = fm1_play.cc_lookup(part, name)
+    except ValueError as e:
+        raise ToolError(f"fm1_cc: {e}. Nothing was sent.") from None
+    ch = fm1_channel(args, fm1_play.PART_CH[part])
+    if value is not None:
+        if not 0 <= value <= 127:
+            raise ArgError("value is the CC's value, 0-127")
+        words = fm1_play.cc_words(part, name, value)
+        cut = ""
+        if fm1_sweep.get("move") == (ch, num) and fm1_stop("move"):     # (a sweep on this knob would overwrite the value)
+            cut = f"The sweep that was moving this knob was stopped. "
+        port = fm1_send([(0.0, fm1_play.cc(ch, num, value))], "fm1_cc")
+        said = f"{words}\n{cut}sent CC {num} = {value} on channel {ch}{chan_said(args)}, port {port}."
+    else:
+        if not isinstance(move, dict) or set(move) != {"from", "to", "seconds"}:
+            raise ArgError('move is {"from": 0-127, "to": 0-127, "seconds": 0.2-60}')
+        a, b, secs = move["from"], move["to"], move["seconds"]
+        if any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 127 for v in (a, b)) \
+                or isinstance(secs, bool) or not isinstance(secs, (int, float)) or not 0.2 <= secs <= 60:
+            raise ArgError('move is {"from": 0-127, "to": 0-127, "seconds": 0.2-60}')
+        port, replaced = fm1_start(fm1_play.sweep_events(ch, num, a, b, float(secs)), "fm1_cc", "move", (ch, num))
+        said = (f"sweeping {part} {label} from {fm1_play.cc_words(part, name, a).split(': ')[1]} ({a}) to "
+                f"{fm1_play.cc_words(part, name, b).split(': ')[1]} ({b}) over {secs:g} s: CC {num} on channel {ch}"
+                f"{chan_said(args)}, port {port}" + (", in place of the sweep before it" if replaced else "") + ". fm1_panic stops it.")
+    note = ""
+    if part == "STAB" and num in fm1_play.STAB_FM:
+        note = (f"\nCC {num} is {fm1_play.STAB_CHORD[num]} on the STAB's Chord engine and {fm1_play.STAB_FM[num]} on FM: "
+                f"the FM-1's STAB engine decides, and this cannot read it.")
+    return [text(said + note + "\nThis turns the FM-1's own knob, as your hand would: the FM-1 keeps the value (it saves "
+                 "by itself when idle), a sweep is one undo step, and the value it had before is not known here. If the "
+                 "knob has motion in the pattern, the CC wins over it for one pass.")]
+
+
+def t_fm1_panic(args):
+    reject_unknown(args, ["channels"])
+    chans = check_list(args, "channels", int)
+    if chans is None:
+        chans = sorted(set(fm1_play.PART_CH.values()))
+    elif not chans or any(not 1 <= c <= 16 for c in chans):
+        raise ArgError("channels are 1-16, at least one (leave it out for the part channels, 2-6)")
+    was = fm1_stop()
+    port = fm1_send(fm1_play.panic_events(chans), "fm1_panic")
+    return [text(("stopped what this server was playing (" + ", ".join({"line": "an audition", "move": "a sweep"}[k]
+                                                                       for k in was) + "); " if was else "")
+                 + f"sent all sound off, all notes off and a note-off for every note on channel"
+                   f"{'s' * (len(chans) > 1)} {', '.join(map(str, chans))}"
+                 + ("" if args.get("channels") is not None else " (GLO's default part channels: if you set others there, "
+                                                                "give channels)")
+                 + f", port {port}. The TR-8S's clock and transport are not touched.")]
 
 
 # ------------------------------------------------------------------- hearing ---
@@ -804,6 +1089,33 @@ TOOLS = {
                     "map and motion stay), then restores: the FM-1 asks on its screen (SEL yes, HOME no). The FM-1 "
                     "must be stopped (stop the TR-8S). The reply names both files. Claude Code asks first.",
                     obj({"song": S, "x0b": S})),
+    "fm1_audition": (t_fm1_audition,
+                     "Play a step chart (docs/SONGS.md) on the FM-1 on this Mac as MIDI notes on a part's channel (303A 2, "
+                     "303B 3, STAB 4; channel overrides): accent is velocity, a slide is overlapping notes, a tie holds the "
+                     "note, as the FM-1's NOTES OUT sends a line. The Mac keeps the time, so use it when the TR-8S is "
+                     "stopped. tempo in BPM, loops (default 1), rate (1/16, 1/16T, 1/32, 1/8T), transpose. Returns at "
+                     "once, the line plays on and ends by itself; a new audition stops the one before. Writes nothing "
+                     "to the FM-1. Sends notes only: never clock, Start/Stop or SysEx. Runs on X0X_MIDI_PYTHON. Claude "
+                     "Code asks first (permissions.ask).",
+                     obj({"part": S, "chart": S, "tempo": {"type": "number"}, "loops": I, "rate": S, "transpose": I,
+                          "channel": I}, ["part", "chart", "tempo"])),
+    "fm1_pattern": (t_fm1_pattern,
+                    "Switch the FM-1 to pattern n (1-32): the program change, on channel 10 (channel overrides), that "
+                    "the PC map ties to it. It reads the PC map from x0b (a backup of the FM-1: fm1_backup) or from song "
+                    "(applied on base) and says when pattern n has no PC. Warns when the backup's PC IN CH is not that "
+                    "channel. Sends one program change only. Runs on X0X_MIDI_PYTHON. Claude Code asks first.",
+                    obj({"n": I, "x0b": S, "song": S, "base": S, "channel": I}, ["n"])),
+    "fm1_cc": (t_fm1_cc,
+               "Turn a knob of a part on the FM-1 with a CC, on the part's channel: 303A / 303B cutoff, resonance, envmod, "
+               "decay, accent, drive; STAB cutoff, reso, envmod, fdecay, shape, attack, decay, volume, sustn, rel, "
+               "detune, drive (and FM's mod, fine, index, fdbk, ienv, idecay, car, drift). Give value (0-127) or move "
+               "({from, to, seconds}: a sweep in the background, that fm1_panic stops). Answers in musical words. It "
+               "turns the FM-1's own knob: the FM-1 keeps it. Runs on X0X_MIDI_PYTHON. Claude Code asks first.",
+               obj({"part": S, "name": S, "value": I, "move": {"type": "object"}, "channel": I}, ["part", "name"])),
+    "fm1_panic": (t_fm1_panic,
+                  "Stop what fm1_audition and fm1_cc play, and send all sound off, all notes off and a note-off for "
+                  "every note on every part channel (2-6; channels overrides) of the FM-1. Never clock or Start/Stop. "
+                  "Claude Code asks first.", obj({"channels": {"type": "array", "items": I}})),
     "render": (t_render,
                "Render a song file (song, applied on base) or a backup (x0b) to a WAV. Give patterns (each played bars "
                "bars, default 4) or rows of the song ('all', '3', '2-5'). parts keeps only those heard; click adds a "
@@ -875,6 +1187,7 @@ def handle(msg):
 
 def main():
     atexit.register(stop_playing)
+    atexit.register(fm1_stop)                                   # (an audition does not outlive the server)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))      # (so a stopped server stops its player)
     for line in sys.stdin:
         line = line.strip()
