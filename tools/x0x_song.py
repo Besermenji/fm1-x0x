@@ -537,6 +537,13 @@ def _import_text(sg, source, base):
             + song_text(sg))
 
 
+def _song_text(sg, source, base):
+    """A song file as text: what it changes on BASE, without the advice for a backup (_import_text's)."""
+    one = lambda p: " ".join(Path(p).name.split())
+    return (f"# {one(source)} on {one(base) if base else 'the factory project'}: what it changes there\n"
+            "# a song does not carry: swing, direction, TB-3PO settings, MIDI settings, knob motion\n\n" + song_text(sg))
+
+
 def import_(x0b, base=None):
     """The song text of a backup: what differs from BASE (none: the factory project)."""
     notes = [unsaved_note(f) for f in (x0b, base)]  # (and both refused here, before the simulator runs)
@@ -584,7 +591,7 @@ def show(path, pattern=None, base=None):
     if pattern is not None:
         return f"pattern {pattern}\n{grid(proj.lines[pattern])}\n"
     sg = diff(proj, dump(base))
-    out = _import_text(sg, path, base)
+    out = _import_text(sg, path, base) if path.suffix.lower() == ".x0b" else _song_text(sg, path, base)
     for n in sorted(sg.patterns):
         out += f"\npattern {n}\n{grid(proj.lines[n], [p for p in PARTS if p in sg.patterns[n]])}\n"
     return out
