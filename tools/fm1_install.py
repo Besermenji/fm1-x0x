@@ -388,6 +388,12 @@ def load_package(path, force):
         raw = open(path, "rb").read()
     except OSError as e:
         raise InstallError("badpkg", f"cannot read {path}: {e.strerror}")
+    return check_package(raw, path, force)
+
+
+def check_package(raw, path, force):
+    """the package bytes RAW (read from PATH) -> (identity, logical image); InstallError if it is not an FM-1 package
+    of Felucca's own (tools/x0x_mcp.py checks the bytes it hashed, not a second read of the file)"""
     product = product_of(raw)
     if not re.fullmatch(r"[^_]+_\d+", product):
         raise InstallError("badpkg", f"{path}: not an FM-1 package (identity {product!r})")
