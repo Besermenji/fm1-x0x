@@ -100,8 +100,12 @@ Prerequisites); unset, it is `python3`.
 | `fm1_identify` | the FM-1 on this Mac's USB: its identity, mode and port, and whether songs built here restore on it. Writes nothing |
 | `fm1_backup` | the FM-1's project to a `.x0b` (`out`; an existing file is refused without `overwrite`). `song_import` turns it into a song |
 | `fm1_restore` | a `song` (or a backup, `x0b`) onto the FM-1: identify and check the data format, back the FM-1 up to `build/backups/way-back-TIME.x0b`, `song_build` the song onto that backup (so GLO, the PC map and motion stay), restore. The FM-1 asks on its screen: SEL yes, HOME no. The reply names both files |
+| `fm1_audition` | a step chart (`part` 303A, 303B or STAB, `chart`, `tempo`, `loops`, `rate`, `transpose`) played on the FM-1 as MIDI notes on the part's channel (2, 3, 4; `channel` overrides). Accent is velocity 127 (else 90), a slide is overlapping notes, a tie holds the note: what the FM-1's own NOTES OUT sends. Returns at once and plays on; a new audition stops the one before. Writes nothing to the FM-1 |
+| `fm1_pattern` | pattern `n` (1-32): the program change, on channel 10 (`channel` overrides), that the PC map ties to it. The map is read from `x0b` (a backup: `fm1_backup`) or from a `song` (on `base`); a pattern with no PC is said, nothing sent. Warns when the backup's PC IN CH is not that channel |
+| `fm1_cc` | a knob of a part turned by CC on its channel: 303A / 303B `cutoff` 16, `resonance` 17, `envmod` 18, `decay` 19, `accent` 20, `drive` 22; the STAB's, from the manual's table (`cutoff`, `reso`, `envmod`, `fdecay`, `shape`, `attack`, `decay`, `volume`, `sustn`, `rel`, `detune`, `drive`, and FM's `mod`, `fine`, `index`, `fdbk`, `ienv`, `idecay`, `car`, `drift`). `value` 0-127, or `move` (`{from, to, seconds}`: a sweep in the background). The answer is in musical words |
+| `fm1_panic` | stops what `fm1_audition` and `fm1_cc` are playing, then sends all sound off, all notes off and a note-off for every note on each part channel (2-6; `channels` overrides) |
 
-The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's and a render's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. Only the three `fm1_*` tools reach an FM-1.
+The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's and a render's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. Only the `fm1_*` tools reach an FM-1.
 
 ### The `fm1_*` tools
 
@@ -114,7 +118,8 @@ Claude Code must ask before each of them. Put them under `permissions.ask` in yo
 (`~/.claude/settings.json`), never under `allow`, and never in a settings file that is committed:
 
 ```json
-"permissions": { "ask": ["mcp__x0x__fm1_identify", "mcp__x0x__fm1_backup", "mcp__x0x__fm1_restore"] }
+"permissions": { "ask": ["mcp__x0x__fm1_identify", "mcp__x0x__fm1_backup", "mcp__x0x__fm1_restore",
+                         "mcp__x0x__fm1_audition", "mcp__x0x__fm1_pattern", "mcp__x0x__fm1_cc", "mcp__x0x__fm1_panic"] }
 ```
 
 The FM-1 must be on this Mac's USB (in the rig it sits on the DOREMiDi hub): without it a tool says "FM-1 not found" and
@@ -123,6 +128,26 @@ lists the MIDI ports it saw. A restore also needs the FM-1 stopped (stop the TR-
 cannot tell whether the FM-1 plays: its handshake carries no play state. A restore of a song is on the FM-1's own
 project, taken just before, so what a song does not name stays. The way-back backup is kept; to go back,
 `fm1_restore` it as `x0b`. The tests use a simulated FM-1 (`tests/host/fake_fm1.py` stands in for `X0X_MIDI_PYTHON`).
+
+#### Playing on the FM-1
+
+`fm1_audition`, `fm1_pattern`, `fm1_cc` and `fm1_panic` send MIDI notes, CCs and program changes, through `tools/fm1_play.py` on
+`X0X_MIDI_PYTHON`: one subprocess a call, given the events as a JSON file (kept in `build/mcp/fm1_*-TIME/events.json`, so
+what was sent is on record). **The Mac keeps the time**: the subprocess plays the notes against its clock, so use
+`fm1_audition` when the TR-8S is stopped. If it runs, its notes come in with these. Nothing here can stop or start it:
+**clock, Start/Continue/Stop (`F8`-`FC`), SysEx and every other system byte are refused**, before the port is opened
+(there is no argument that carries a message of its own). The FM-1 is found by its port name (X0X, FM-1, Felucca...)
+and the reply names the port; nothing is sent to ask who it is.
+
+A line (`fm1_audition`) and a sweep (`fm1_cc` with `move`) go on in their own subprocess after the call returns. A new
+audition stops the one before it (the old one lets go of its notes first), a new sweep the one before it; `fm1_panic`
+stops both, then lets go of every note on every part channel. Stopping the server stops them too. `fm1_audition`
+writes nothing to the FM-1. `fm1_cc` does what a hand on the knob does: the FM-1 keeps the value (it saves by itself
+when idle), a sweep is one undo step, and the value before is not known to the Mac. On the STAB, CCs 16-19 and 27 mean
+other things on FM than on the Chord engine, which the Mac cannot read: the reply says both. A program change is followed only when GLO > PC IN CH is
+its channel; `fm1_pattern` reads that setting from a backup and says when it is OFF or elsewhere.
+
+To listen to the whole rig (the FM-1 and the TR-8S together), use tr8s-mcp `audio.record`: it records the TR-8S's USB mix, with the FM-1 coming in through EXT IN.
 
 ## Install
 
