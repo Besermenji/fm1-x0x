@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Record what tools/x0x_backup.py says to a simulated X0X, and what X0X answers, for the web backup page's test
 (tests/host/backup_page_test.mjs replays X0X's side and checks that the page sends the same bytes). The simulated
-X0X is tests/x0x_backup_test.py's (backup.c's frames, restore_rx()'s reads), on the device's own image (made by
+X0X is tests/fake_x0x.py's (backup.c's frames, restore_rx()'s reads), on the device's own image (made by
 tests/backup_test.c). Recorded: a backup, a restore answered SEL, a restore while playing. After Polly's.
 
     python3 tests/x0x_backup_record.py IMAGE OUT.json
@@ -13,13 +13,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-src = (ROOT / "tests" / "x0x_backup_test.py").read_text()
-cut = src.find("\nimg = open(sys.argv[1]")                 # its definitions (FakeX0X), not its checks
-if cut < 0:
-    sys.exit("tests/x0x_backup_test.py changed: no 'img = open(sys.argv[1]' line to stop at")
-ns = {"__name__": "x0x_backup_sim", "__file__": str(ROOT / "tests" / "x0x_backup_test.py")}
-exec(compile(src[:cut], "x0x_backup_test.py", "exec"), ns)
-B, FakeX0X, Link = ns["B"], ns["FakeX0X"], ns["Link"]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
+import x0x_backup as B  # noqa: E402
+from fake_x0x import FakeX0X, Link  # noqa: E402
+import fm1_install as I  # noqa: E402
+
+I.DELAY.update(open=0, hs=0.1, hs_full=0.1, retry=0.02)
+B.DELAY.update(poll=0.02, idle=0.3, ask=0.5, first=0.3)
 
 
 class Recorder(FakeX0X):

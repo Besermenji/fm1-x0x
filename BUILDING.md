@@ -97,8 +97,32 @@ Prerequisites); unset, it is `python3`.
 | `listen` | plays a WAV on this machine (`afplay`, or `X0X_PLAYER`) and returns at once |
 | `listen_stop` | stops it |
 | `line_generate` | a TB-3PO line as a step chart, for `line_write` |
+| `fm1_identify` | the FM-1 on this Mac's USB: its identity, mode and port, and whether songs built here restore on it. Writes nothing |
+| `fm1_backup` | the FM-1's project to a `.x0b` (`out`; an existing file is refused without `overwrite`). `song_import` turns it into a song |
+| `fm1_restore` | a `song` (or a backup, `x0b`) onto the FM-1: identify and check the data format, back the FM-1 up to `build/backups/way-back-TIME.x0b`, `song_build` the song onto that backup (so GLO, the PC map and motion stay), restore. The FM-1 asks on its screen: SEL yes, HOME no. The reply names both files |
 
-The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's and a render's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. None of the tools touches an FM-1.
+The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's and a render's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. Only the three `fm1_*` tools reach an FM-1.
+
+### The `fm1_*` tools
+
+They run `tools/fm1_install.py --info` and `tools/x0x_backup.py` as a subprocess, so the server itself stays standard
+library. Those need mido and python-rtmidi, which the default `python3` does not have: set `X0X_MIDI_PYTHON` (in your
+shell, or in the `env` block of your user `settings.json`) to a Python that has them, and reconnect the server (`/mcp`).
+`fm1_identify` says which Python it asked through.
+
+Claude Code must ask before each of them. Put them under `permissions.ask` in your **user** settings
+(`~/.claude/settings.json`), never under `allow`, and never in a settings file that is committed:
+
+```json
+"permissions": { "ask": ["mcp__x0x__fm1_identify", "mcp__x0x__fm1_backup", "mcp__x0x__fm1_restore"] }
+```
+
+The FM-1 must be on this Mac's USB (in the rig it sits on the DOREMiDi hub): without it a tool says "FM-1 not found" and
+lists the MIDI ports it saw. A restore also needs the FM-1 stopped (stop the TR-8S): it says so, and nothing changes.
+`fm1_backup` and `fm1_restore` also refuse when the FM-1 has changes it has not saved (it plays, or its last save failed: SAVE, and check it saved), which a backup lacks. `fm1_identify`
+cannot tell whether the FM-1 plays: its handshake carries no play state. A restore of a song is on the FM-1's own
+project, taken just before, so what a song does not name stays. The way-back backup is kept; to go back,
+`fm1_restore` it as `x0b`. The tests use a simulated FM-1 (`tests/host/fake_fm1.py` stands in for `X0X_MIDI_PYTHON`).
 
 ## Install
 
