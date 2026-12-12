@@ -6,9 +6,11 @@ song tools on a copy of a made-up song, renders of made-up songs, TB-3PO lines, 
 player (nothing is heard), and the fm1_* tools on a simulated FM-1 (tests/host/fake_fm1.py stands in for the
 Python with mido: nothing touches USB)."""
 import base64
+import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -97,8 +99,8 @@ try:
     want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render",
             "song_build", "song_import", "song_show", "line_write", "sound_set", "fx_set", "fx_params", "render",
             "listen", "listen_stop", "line_generate", "fm1_identify", "fm1_backup", "fm1_restore", "fm1_audition",
-            "fm1_pattern", "fm1_cc", "fm1_panic"}
-    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the twenty-four tools")
+            "fm1_pattern", "fm1_cc", "fm1_panic", "list_packages", "fm1_flash"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the twenty-six tools")
 
     r = send("nonsense")
     check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
@@ -793,13 +795,239 @@ try:
         p.wait(timeout=10)
         check(wait_closed(1, 3) and time.time() - t_stop < 5 and msgs()[-2:] == ["81 24 00", "B1 7B 00"],
               "the server stopping stops the audition (its notes let go), well before the line's end")
+        FW = td / "fw"                                   # (X0X_FIRMWARE_DIR: the release directory of these tests)
+        FW.mkdir()
         p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              env=dict(os.environ, X0X_MIDI_PYTHON=str(midipy), X0X_FAKE_FM1=str(dev),
-                                      X0X_BACKUPS=str(BK)))
+                                      X0X_BACKUPS=str(BK), X0X_FIRMWARE_DIR=str(FW)))
         send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}})
         send("notifications/initialized", notify=True)
 
+        # ---- list_packages and fm1_flash: packages in FW, each against FW/SHA256SUMS; the flash is the fake's
+        def mkpkg(product, marker=True, seed=0):
+            raw = bytearray(((i * 7) + seed) & 0xFF for i in range(0x2000 + x0x_backup.I.BLOCKS))
+            for i in range(x0x_backup.I.BLOCKS):
+                raw[i * x0x_backup.I.BLK + x0x_backup.I.KEEP] = (ord(product[i]) + i + 1) & 0xFF if i < len(product) else 0x7D
+            raw[0x1800:0x1810] = x0x_backup.I.LOADER_MARK if marker else bytes(16)
+            return bytes(raw)
+
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        pk = {"vbrig-1.7.fwsc": mkpkg("FM-1_8010700", seed=1), "vbrig-1.6.fwsc": mkpkg("FM-1_8010600", seed=2),
+              "vbrig-1.4.1.fwsc": mkpkg("FM-1_8010401", seed=3), "vbrig-1.8.fwsc": mkpkg("FM-1_8010800", seed=4),
+              "vbrig-noloader.fwsc": mkpkg("FM-1_8010900", marker=False, seed=5),
+              "vbrig-stock.fwsc": mkpkg("FM-1_9001008", seed=6), "vbrig-dev.fwsc": mkpkg("FM-1_800", seed=7),
+              "vbrig-bad.fwsc": mkpkg("FM-1_8011000", seed=8), "vbrig-1.3.fwsc": mkpkg("FM-1_8010300", seed=9)}
+        for n_, b_ in pk.items():
+            (FW / n_).write_bytes(b_)
+        (FW / "SHA256SUMS").write_text("".join(f"{'a' * 64 if n_ == 'vbrig-bad.fwsc' else sha(b_)}  {n_}\n"
+                                               for n_, b_ in pk.items() if n_ != "vbrig-1.8.fwsc"))
+        (FW / "vbrig-1.7-app.bin").write_bytes(b"not a package")        # (not PKG_GLOB: not listed)
+        before = lambda: sorted(BK.glob("before-flash-*.x0b")) if BK.exists() else []
+        newest = lambda: max(before(), key=lambda f: f.stat().st_mtime_ns)
+        flashes = lambda: [c for c in calls() if c.startswith("fm1_install /")]
+        state = lambda: (image(), (dev / "device.json").read_text())
+
+        (dev / "image.x0b").write_bytes(base.read_bytes())
+        setdev(identity="FM-1_8010600")
+        (dev / "calls.log").unlink(missing_ok=True)
+        r = call("list_packages", {})
+        t = said(r)
+        check(not r["result"]["isError"] and len(calls()) == 0, "list_packages makes no call to the FM-1")
+        check("vbrig-1.7.fwsc: X0X 1.7, FM-1 id FM-1_8010700, data format 2" in t and "sha256 matches" in t
+              and sha(pk["vbrig-1.7.fwsc"]) in t and "vbrig-1.4.1.fwsc: X0X 1.4.1, FM-1 id FM-1_8010401, data format 1" in t,
+              "list_packages: each package's version, FM-1 id, data format and sha256")
+        check("vbrig-bad.fwsc" in t and "does NOT match" in t and "vbrig-1.8.fwsc" in t and "not listed in SHA256SUMS" in t
+              and t.count("fm1_flash refuses it") == 2, "list_packages: a sha that does not match and one not listed are said, and refused")
+        check("vbrig-noloader.fwsc: not flashable" in t and "no Felucca update loader" in t
+              and "vbrig-stock.fwsc: not flashable: FM-1_9001008 is X0X's own release" in t
+              and "vbrig-dev.fwsc: not flashable: FM-1_800 is not a release of ours" in t and "vbrig-1.7-app.bin" not in t,
+              "list_packages: what is not a package of ours says why")
+        check("vbrig-1.3.fwsc: not flashable" in t and "before 1.4" in t, "list_packages: a package before 1.4 is not flashable (no backup of it)")
+        check(t.index("vbrig-1.4.1") < t.index("vbrig-1.6") < t.index("vbrig-1.7.fwsc"), "list_packages: oldest version first")
+        r = send("tools/call", {"name": "list_packages", "arguments": {"x": 1}})
+        check("error" in r, "list_packages takes no arguments")
+
+        check(x0x_mcp.BUILD == x0x_mcp.BUILD.resolve(), "build/ is compared as its real path (it may be a link)")
+        # refused before the FM-1 is asked: its image and identity stay, and it is not called at all
+        (FW / "vbrig-link.fwsc").symlink_to(td / "elsewhere.fwsc")
+        (td / "elsewhere.fwsc").write_bytes(pk["vbrig-1.7.fwsc"])
+        tgt = x0x_mcp.BUILD / "mcp" / "flash-test-target.fwsc"
+        tgt.parent.mkdir(parents=True, exist_ok=True)
+        tgt.write_bytes(pk["vbrig-1.7.fwsc"])
+        (FW / "vbrig-inbuild.fwsc").symlink_to(tgt)
+        with open(FW / "SHA256SUMS", "a") as f:
+            f.write(f"{sha(pk['vbrig-1.7.fwsc'])}  vbrig-link.fwsc\n{sha(pk['vbrig-1.7.fwsc'])}  vbrig-inbuild.fwsc\n")
+        snap = state()
+        refused = [
+            ("a wrong sha", {"package": "vbrig-bad.fwsc", "confirm": "FM-1_8011000"}, "does NOT match"),
+            ("a sha not listed", {"package": "vbrig-1.8.fwsc", "confirm": "FM-1_8010800"}, "not listed in SHA256SUMS"),
+            ("a wrong confirm", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010600"}, "is not the FM-1 id of vbrig-1.7.fwsc"),
+            ("a version as confirm", {"package": "vbrig-1.7.fwsc", "confirm": "1.7"}, "is not the FM-1 id"),
+            ("build/x0x.fwsc", {"package": "build/x0x.fwsc", "confirm": "FM-1_800"}, "not a path"),
+            ("../build/", {"package": "../build/release-1.7/x0x-1.7.fwsc", "confirm": "FM-1_8010700"}, "not a path"),
+            ("an absolute build path", {"package": str(ROOT / "build" / "release-1.7" / "x0x-1.7.fwsc"), "confirm": "FM-1_8010700"},
+             "not a path"),
+            ("a path in the directory", {"package": f"{FW}/vbrig-1.7.fwsc", "confirm": "FM-1_8010700"}, "not a path"),
+            ("another name than vbrig-*", {"package": "x0x-1.7.fwsc", "confirm": "FM-1_8010700"}, "not a path"),
+            ("a link to a file elsewhere", {"package": "vbrig-link.fwsc", "confirm": "FM-1_8010700"}, "is a link"),
+            ("a link into build/", {"package": "vbrig-inbuild.fwsc", "confirm": "FM-1_8010700"}, "is a link"),
+            ("a file that is not there", {"package": "vbrig-none.fwsc", "confirm": "FM-1_8010700"}, "no package vbrig-none.fwsc"),
+            ("a package without the Felucca loader", {"package": "vbrig-noloader.fwsc", "confirm": "FM-1_8010900"},
+             "no Felucca update loader"),
+            ("X0X's own release", {"package": "vbrig-stock.fwsc", "confirm": "FM-1_9001008"}, "X0X's own release"),
+            ("a dev build", {"package": "vbrig-dev.fwsc", "confirm": "FM-1_800"}, "not a release of ours"),
+            ("a package before 1.4", {"package": "vbrig-1.3.fwsc", "confirm": "FM-1_8010300"}, "before 1.4"),
+        ]
+        for what_, a_, words in refused:
+            r = call("fm1_flash", a_)
+            check(r["result"]["isError"] and words in said(r) and "Nothing was sent" in said(r) and len(calls()) == 0
+                  and state() == snap and not before(), f"fm1_flash refuses {what_}: the FM-1 is not called, its image and identity stay")
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc"})
+        check("error" in r and "confirm is required" in r["error"]["message"] and len(calls()) == 0, "fm1_flash without confirm is refused")
+        # (the right id is not in the refusal: it is the typed acknowledgement)
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "nope"})
+        check("FM-1_8010700" not in said(r), "a wrong confirm does not give the right one")
+        old_fw = os.environ.get("X0X_FIRMWARE_DIR")
+        try:
+            for val, words in ((None, "is not set"), ("relative/dir", "not an absolute path"), (str(td / "no-dir"), "No such file"),
+                               (str(ROOT / "build"), "under build/"), (str(x0x_mcp.BUILD / "mcp"), "under build/")):
+                os.environ.pop("X0X_FIRMWARE_DIR", None) if val is None else os.environ.__setitem__("X0X_FIRMWARE_DIR", val)
+                for tool_, a_ in (("t_list_packages", {}), ("t_fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})):
+                    try:
+                        getattr(x0x_mcp, tool_)(a_)
+                        check(False, f"{tool_} with X0X_FIRMWARE_DIR {val}")
+                    except x0x_mcp.ToolError as ex:
+                        check(words in str(ex) and len(calls()) == 0, f"{tool_[2:]}: X0X_FIRMWARE_DIR {val or 'unset'}: {words}")
+        finally:
+            os.environ.pop("X0X_FIRMWARE_DIR", None) if old_fw is None else os.environ.__setitem__("X0X_FIRMWARE_DIR", old_fw)
+
+        # the FM-1's side: said, and nothing flashed, nothing kept
+        for ident_, kw, words in (
+                ("FM-1_8010600", {"present": False}, "FM-1 not found"),
+                ("FM-1_9001008", {}, "X0X's own release"),
+                ("FM-1_700", {}, "not X0X"),
+                ("FM-1_8010300", {}, "before 1.4"),
+                ("FM-1_8010700", {}, "already runs FM-1_8010700"),
+                ("FM-1_8010600", {"playing": True, "unsaved": True}, "stop the TR-8S"),
+                ("FM-1_8010600", {"unsaved": True}, "last save failed"),
+                ("FM-1_8010600", {"loader": True}, "update loader")):
+            setdev(identity=ident_, **kw)
+            snap = state()
+            r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+            check(r["result"]["isError"] and words in said(r) and not flashes() and state() == snap and not before(),
+                  f"fm1_flash with the FM-1 {ident_} {kw or ''}: {words}; nothing flashed, no backup kept")
+            if words == "FM-1 not found":
+                check("DOREMiDi hub" in said(r) and "plugged into this Mac" in said(r) and "IAC Driver Bus 1" in said(r),
+                      "... the hub, the Mac and the ports it saw")
+            if words == "update loader":
+                check("fm1_install.py" in said(r) and str(FW.resolve() / "vbrig-1.7.fwsc") in said(r) and "cannot take a backup" in said(r)
+                      and "to finish the flash that was cut off, give it that package; to end on this one" in said(r),
+                      "... and the command that finishes the update, on the package asked for, and says which package it writes")
+
+        fm1_state_real = x0x_mcp.fm1_state
+        taken = []
+        real_cli = x0x_mcp.fm1_cli
+        x0x_mcp.fm1_cli = lambda script, a_, *rest: taken.append((script, a_)) or (0, "")
+        try:
+            x0x_mcp.fm1_take(td / "never.x0b", "t", port="Felucca")
+        except x0x_mcp.ToolError:
+            pass
+        finally:
+            x0x_mcp.fm1_cli = real_cli
+        check(taken and taken[0][1][-2:] == ["--port", "Felucca"], "the backup before a flash is taken from the port that was identified")
+
+        # a good flash, the data format the same: 1.6 -> 1.7
+        setdev(identity="FM-1_8010600")
+        (dev / "calls.log").unlink(missing_ok=True)
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        t = said(r)
+        bk = before()
+        check(not r["result"]["isError"] and "old id FM-1_8010600 -> new id FM-1_8010700 [running]" in t
+              and sha(pk["vbrig-1.7.fwsc"]) in t and "data format 2 stays" in t and "DATA FORMAT CHANGES" not in t, "fm1_flash: old id, new id, the sha256; the format stays")
+        check("way back: fm1_flash package=vbrig-1.6.fwsc confirm=FM-1_8010600" in t, "... and the way-back package, with its call")
+        check(len(bk) == 1 and bk[0].name.startswith("before-flash-FM-1_8010600-") and str(bk[0]) in t
+              and bk[0].read_bytes() == base.read_bytes() and image() == base.read_bytes(),
+              "... the project backed up before, byte for byte; the FM-1's project is as it was")
+        check(len(flashes()) == 1 and "/build/mcp/fm1_flash-" in flashes()[0] and calls().index(flashes()[0]) > 0
+              and calls()[0].startswith("fm1_install --info") and any(c.startswith("x0x_backup ") for c in calls()[:calls().index(flashes()[0])]),
+              "... identified, backed up, then flashed from the copy that was hashed")
+        check(json.loads((dev / "device.json").read_text())["identity"] == "FM-1_8010700"
+              and "FM-1_8010700 [running]" in said(call("fm1_identify", {})), "... and the FM-1 says the new identity afterwards")
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        check(r["result"]["isError"] and "already runs" in said(r), "the same package again: it already runs it")
+        # no package for the old id: said
+        setdev(identity="FM-1_8010701")
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        check(not r["result"]["isError"] and "way back: no package for FM-1_8010701" in said(r), "the way back that is not in the directory is said")
+
+        # the data format changes: 1.4.1 (format 1) -> 1.7 (format 2)
+        img1 = x0x_backup.build([(o, struct.pack("<I", 1) + d[4:]) if o != 0 and d else (o, d) for o, d in objs0], flags0)
+        (dev / "image.x0b").write_bytes(img1)
+        setdev(identity="FM-1_8010401")
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        t, bk = said(r), newest()
+        check(not r["result"]["isError"] and "old id FM-1_8010401 -> new id FM-1_8010700" in t and "DATA FORMAT CHANGES, 1 -> 2" in t
+              and "will not restore across formats" in t and "song file rebuilds" in t and "fm1_restore song=" in t
+              and bk.read_bytes() == img1 and "way back: fm1_flash package=vbrig-1.4.1.fwsc confirm=FM-1_8010401" in t,
+              "fm1_flash across data formats says the project does not restore across them, the song file rebuilds it; the way back")
+        r = call("fm1_restore", {"x0b": str(bk)})
+        check(r["result"]["isError"] and "data format 1" in said(r) and "Nothing was sent" in said(r),
+              "... and fm1_restore does refuse that backup on the new firmware")
+        # (the FM-1 holds the old project until SAVE: a backup of it is refused, so is the flash back)
+        nb = len(before())
+        r = call("fm1_flash", {"package": "vbrig-1.4.1.fwsc", "confirm": "FM-1_8010401"})
+        check(r["result"]["isError"] and "SAVE" in said(r) and len(before()) == nb and "no before-flash backup was kept" in said(r) and len(flashes()) == 3 and json.loads((dev / "device.json").read_text())["identity"] == "FM-1_8010700",
+              "going back before SAVE: the backup the FM-1 gives is of a project it does not load, so the flash is not made")
+        (dev / "image.x0b").write_bytes(base.read_bytes())          # (saved: the FM-1's project is in format 2)
+        r = call("fm1_flash", {"package": "vbrig-1.4.1.fwsc", "confirm": "FM-1_8010401"})
+        check(not r["result"]["isError"] and "DATA FORMAT CHANGES, 2 -> 1" in said(r)
+              and "old id FM-1_8010700 -> new id FM-1_8010401" in said(r) and "way back: fm1_flash package=vbrig-1.7.fwsc" in said(r),
+              "the way back, after SAVE: flashed, the format change said the other way")
+
+        # the installer's exit 5 (the loader does not appear) is not "playing"; a stop before the loader is not a loader
+        (dev / "image.x0b").write_bytes(base.read_bytes())
+        setdev(identity="FM-1_8010600", flash="noloader")
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        t = said(r)
+        check(r["result"]["isError"] and "NOT finished" in t and "Felucca update loader" in t and "fm1_install.py" in t
+              and "stop the TR-8S" not in t and "playing" not in t and "the project's backup from before is kept" in t.lower(),
+              "the loader that does not appear (installer exit 5): NOT finished, the update loader and the command, not 'playing'")
+        ff = lambda rc, said_, **kw: x0x_mcp.flash_failed(rc, said_, Path("/fw/p.fwsc"), Path("/bk/b.x0b"), **kw)
+        x0x_mcp.fm1_state = lambda: "the FM-1 now: (test)"
+        t = ff(4, "starting the update on FM-1_8010600\nerror: the device asked for 0x9000+512, outside the package")
+        check("nothing was written" in t and "Felucca update loader" not in t and "Run fm1_flash again" in t,
+              "a bad request while the running firmware checks: nothing written, not the update loader")
+        t = ff(4, "starting the update on FM-1_8010600\nswitching to update mode\nwriting  6%\nerror: lost")
+        check("stays in the Felucca update loader" in t and "/fw/p.fwsc" in t, "a stop in the write: the update loader and the command")
+        t = ff(5, "switching to update mode\nwriting 100%\nrestarting\nerror: the FM-1 did not come back: power-cycle it")
+        check("did not come back: power-cycle it" in t and "Felucca update loader" not in t, "no restart after the write: power-cycle")
+        t = ff(-1, "starting\nchecking the package (1 reads)\x1b[K\rchecking the package (2 reads)\x1b[K\nswitching to update mode\r\nwriting  57%\x1b[K", stopped=900)
+        check("ran past 900 s and was stopped" in t and "Felucca update loader" in t and "\x1b" not in t and "\r" not in t
+              and t.count("writing") == 1 and "(1 reads)" not in t, "a timeout: the installer's own output, cleaned, and the way to finish")
+        x0x_mcp.fm1_state = fm1_state_real
+
+        # a flash cut in the middle of the write: the FM-1 stays in the update loader, and what to run is said
+        (dev / "image.x0b").write_bytes(base.read_bytes())
+        setdev(identity="FM-1_8010600", flash="cut")
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        t = said(r)
+        check(r["result"]["isError"] and "NOT finished" in t and "Felucca update loader" in t
+              and "update loader (update not finished)" in t and "the FM-1 now: ota-FM-1_8010600 [update loader" in t and "\r" not in t and "\x1b" not in t
+              and t.count("writing") == 1
+              and f"{midipy} {ROOT}/tools/fm1_install.py {FW.resolve()}/vbrig-1.7.fwsc" in t and "fm1_rescue.sh" in t
+              and str(newest()) in t and json.loads((dev / "device.json").read_text())["loader"] is True,
+              "a flash cut in the write: NOT finished, the update loader, the command that finishes it, the rescue, the backup kept")
+        nf = len(flashes())
+        r = call("fm1_flash", {"package": "vbrig-1.7.fwsc", "confirm": "FM-1_8010700"})
+        check(r["result"]["isError"] and "update loader" in said(r) and "cannot take a backup" in said(r)
+              and len(flashes()) == nf, "fm1_flash on an FM-1 left in the loader: refused, the command is given")
+        q = subprocess.run([str(midipy), str(ROOT / "tools" / "fm1_install.py"), str(FW / "vbrig-1.7.fwsc"), "--yes"],
+                           env=dict(os.environ, X0X_FAKE_FM1=str(dev)), capture_output=True, text=True, timeout=60)
+        check(q.returncode == 0 and "done: the FM-1 runs FM-1_8010700" in q.stdout
+              and json.loads((dev / "device.json").read_text())["identity"] == "FM-1_8010700", "... and that command finishes the update")
+        for f_ in (FW / "vbrig-inbuild.fwsc", tgt):
+            f_.unlink(missing_ok=True)
 
         old = os.environ.get("X0X_MIDI_PYTHON")
         os.environ["X0X_MIDI_PYTHON"] = str(td / "no-such-python")

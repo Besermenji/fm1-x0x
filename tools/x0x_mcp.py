@@ -4,8 +4,9 @@
 
 JSON-RPC 2.0 over stdio, one JSON object per line. Standard library only. stdout carries protocol and nothing
 else; logs go to stderr. The tools build, test, run the host simulator, read and write files and play a WAV on this
-machine. Only the fm1_* tools reach an FM-1 on this Mac's USB, each through a subprocess on $X0X_MIDI_PYTHON (a Python with mido): they identify it, back it up, restore a song on it and
-play on it (notes, CCs, program changes: never clock, Start/Stop or SysEx). Claude Code asks before each of them.
+machine. Only the fm1_* tools reach an FM-1 on this Mac's USB, each through a subprocess on $X0X_MIDI_PYTHON (a Python with mido): they identify it, back it up, restore a song on it,
+flash a release package on it (fm1_flash: only from $X0X_FIRMWARE_DIR, after a sha256 and a confirm) and play on it (notes, CCs,
+program changes: never clock, Start/Stop or SysEx). Claude Code asks before each of them. list_packages only reads files.
 
   python3 tools/x0x_mcp.py            (registered by .mcp.json)
 """
@@ -13,11 +14,13 @@ import array
 import atexit
 import base64
 import fnmatch
+import hashlib
 import json
 import math
 import os
 import re
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -35,7 +38,7 @@ OUT_ROOT = ROOT / "build" / "mcp"
 HOST = ROOT / "build" / "host" / "x0x_host"
 DEFAULT_PROTOCOL = "2025-06-18"
 TIMEOUT = {"host": 300, "firmware": 1800, "tests": 1200, "script": 600, "fm1": 60, "fm1_backup": 120,
-           "fm1_restore": 240, "fm1_ready": 15}
+           "fm1_restore": 240, "fm1_ready": 15, "fm1_flash": 900}
 MAX_LINE = 300                                       # seconds of one audition
 
 
@@ -45,6 +48,11 @@ def log(*a):
 
 class ToolError(Exception):
     """The tool ran and failed: reported as isError content, not as a protocol error."""
+
+
+class TimedOut(ToolError):
+    """A subprocess ran past its timeout and was killed; .out is what it had printed."""
+    out = ""
 
 
 class ArgError(Exception):
@@ -75,7 +83,9 @@ def run(cmd, timeout, env=None):
         except ProcessLookupError:
             pass
         out, _ = p.communicate()
-        raise ToolError(f"timed out after {timeout} s: {' '.join(cmd)}\n" + tail(out.decode("utf-8", "replace"), 20))
+        err = TimedOut(f"timed out after {timeout} s: {' '.join(cmd)}\n" + tail(out.decode("utf-8", "replace"), 20))
+        err.out = out.decode("utf-8", "replace")
+        raise err
     return p.returncode, out.decode("utf-8", "replace")
 
 
@@ -461,7 +471,7 @@ def midi_python():
     return os.environ.get("X0X_MIDI_PYTHON") or "python3"
 
 
-def fm1_cli(script, args, timeout, what):
+def fm1_cli(script, args, timeout, what, installer=False):
     """tools/SCRIPT run on the Python with mido -> (returncode, its output). The FM-1 not found, a missing mido and a
     playing FM-1 are the tool's failure in words, with nothing changed."""
     py = midi_python()
@@ -471,11 +481,11 @@ def fm1_cli(script, args, timeout, what):
         raise ToolError(f"{what}: cannot run {py} (X0X_MIDI_PYTHON, default python3): {e.strerror or e}. Set it to a "
                         f"Python with mido and python-rtmidi, in the env block of the user settings or the shell, and "
                         f"reconnect this server (/mcp)") from None
-    fm1_fail(rc, out, what, py)
+    fm1_fail(rc, out, what, py, installer)
     return rc, out
 
 
-def fm1_fail(rc, out, what, py):
+def fm1_fail(rc, out, what, py, installer=False):
     """The failures every fm1_* call has in common, in words: no mido, no FM-1, a playing FM-1. (Returns otherwise.)"""
     if "needs mido" in out:
         raise ToolError(f"{what}: {py} has no mido: set X0X_MIDI_PYTHON to a Python with mido and python-rtmidi "
@@ -483,7 +493,7 @@ def fm1_fail(rc, out, what, py):
                         f"reconnect this server (/mcp)")
     if rc == 3:
         raise ToolError(f"{what}: {NO_FM1}\n" + tail(out, 6))
-    if rc == x0x_backup.EXIT["playing"]:
+    if rc == x0x_backup.EXIT["playing"] and not installer:        # (the installer's 5: no loader, or no restart)
         raise ToolError(f"{what}: {STOP_IT}. Nothing changed.")
 
 
@@ -526,10 +536,11 @@ def t_fm1_identify(args):
                  f"cannot tell whether the FM-1 is playing: a backup or a restore says so)")]
 
 
-def fm1_take(out, what, keep=True):
+def fm1_take(out, what, keep=True, port=None):
     """Back the FM-1 up to OUT (a Path) -> the CLI's words. A backup taken while the FM-1 had changes it had not saved
     (it plays, or its last save failed) lacks them: that is the tool's failure, and the file is kept only with KEEP."""
-    rc, said = fm1_cli("x0x_backup.py", ["backup", str(out)], TIMEOUT["fm1_backup"], what)
+    rc, said = fm1_cli("x0x_backup.py", ["backup", str(out)] + (["--port", port] if port else []), TIMEOUT["fm1_backup"],
+                       what)
     if rc not in (0, 1):                  # (1: written, but the FM-1 holds a project its own firmware does not load)
         raise ToolError(f"{what}: the backup failed (exit {rc}), nothing written:\n" + tail(said, 12))
     try:
@@ -623,6 +634,290 @@ def t_fm1_restore(args):
                         f"playing). Nothing changed. The way-back backup, {way}, is kept.")
     raise ToolError(f"{what}: not restored (exit {rc}):\n" + tail(said, 12) + f"\nthe way-back backup is {way}"
                     + (f"; {built} was built" if is_song else ""))
+
+
+# ------------------------------------------------------- flashing a release package ---
+# list_packages and fm1_flash. The packages are the files PKG_GLOB under $X0X_FIRMWARE_DIR, each against the SHA256SUMS
+# of that directory. fm1_flash flashes the bytes it hashed (a copy in build/mcp/), by tools/fm1_install.py on
+# $X0X_MIDI_PYTHON, after identifying the FM-1 and backing it up. list_packages never touches the FM-1.
+PKG_GLOB = "vbrig-*.fwsc"
+SUMS = "SHA256SUMS"
+BUILD = (ROOT / "build").resolve()                   # (build/ may itself be a link)
+SUM_WORDS = {"ok": "sha256 matches", "MISMATCH": "sha256 does NOT match", "not listed": f"sha256 not listed in {SUMS}",
+             "no SHA256SUMS": f"there is no {SUMS}", "unreadable": "cannot be read"}
+
+
+def inside_build(p):
+    return p == BUILD or BUILD in p.parents
+
+
+def firmware_dir(what):
+    """$X0X_FIRMWARE_DIR as a real directory path, outside build/"""
+    v = os.environ.get("X0X_FIRMWARE_DIR")
+    if not v:
+        raise ToolError(f"{what}: X0X_FIRMWARE_DIR is not set. Set it to the absolute path of the directory that holds "
+                        f"the {PKG_GLOB} packages and their {SUMS} (not under build/), in the env block of the user "
+                        f"settings or the shell, and reconnect this server (/mcp). Nothing was sent.")
+    if not os.path.isabs(v):
+        raise ToolError(f"{what}: X0X_FIRMWARE_DIR={v} is not an absolute path. Nothing was sent.")
+    try:
+        real = Path(v).resolve(strict=True)
+    except OSError as e:
+        raise ToolError(f"{what}: X0X_FIRMWARE_DIR={v}: {e.strerror}. Nothing was sent.") from None
+    if not real.is_dir():
+        raise ToolError(f"{what}: X0X_FIRMWARE_DIR={v} is not a directory. Nothing was sent.")
+    if inside_build(real):
+        raise ToolError(f"{what}: X0X_FIRMWARE_DIR={v} is under build/, where builds are made: release packages "
+                        f"come from a directory outside it. Nothing was sent.")
+    return real
+
+
+def read_sums(d):
+    """SHA256SUMS of directory D (sha256sum's lines) -> {file name: {hashes}}, or None without one"""
+    try:
+        raw = (d / SUMS).read_text("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    sums = {}
+    for line in raw.splitlines():
+        m = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line.strip())
+        if m:
+            sums.setdefault(m[2], set()).add(m[1].lower())
+    return sums
+
+
+def pkg_info(path, sums):
+    """What the package file PATH is, from the bytes read once: name, sha, sum (ok, MISMATCH, not listed, no SHA256SUMS,
+    unreadable), id, ver, fmt and why (None when it is a package of ours, else the reason it is not), raw."""
+    info = {"name": path.name, "sha": None, "sum": "unreadable", "id": None, "ver": None, "fmt": None, "why": None,
+            "raw": b""}
+    try:
+        raw = path.read_bytes()
+    except OSError as e:
+        info["why"] = f"cannot be read: {e.strerror}"
+        return info
+    info["raw"], info["sha"] = raw, hashlib.sha256(raw).hexdigest()
+    if sums is None:
+        info["sum"] = "no SHA256SUMS"
+    elif path.name not in sums:
+        info["sum"] = "not listed"
+    else:
+        info["sum"] = "ok" if sums[path.name] == {info["sha"]} else "MISMATCH"
+    try:
+        info["id"] = x0x_backup.I.check_package(raw, path.name, False)[0]
+    except x0x_backup.I.InstallError as e:
+        info["why"] = str(e)
+        return info
+    v = x0x_backup.version_of(info["id"])
+    if v is None:
+        info["why"] = (f"{info['id']} is X0X's own release, not our build" if info["id"].startswith(x0x_backup.STOCK)
+                       else f"{info['id']} is not a release of ours (FM-1_8XXYYZZ)")
+    else:
+        info["ver"], info["fmt"] = v, x0x_backup.format_of(v)
+        if info["fmt"] is None:
+            info["why"] = (f"{info['id']} is before 1.4, which has no backup: the way back could not be taken, so it is "
+                           f"not flashed from here")
+    return info
+
+
+def pkg_path(d, name, what):
+    """The package NAME in directory D (real): a bare file name, a regular file, not a link, not from build/."""
+    if name != Path(name).name or ".." in name or "\\" in name or not fnmatch.fnmatchcase(name, PKG_GLOB):
+        raise ToolError(f"{what}: package is a file name from list_packages ({PKG_GLOB}, in X0X_FIRMWARE_DIR), not a "
+                        f"path: {name!r}. Nothing was sent.")
+    p = d / name
+    if p.is_symlink():
+        raise ToolError(f"{what}: {name} is a link: only a package that is itself in X0X_FIRMWARE_DIR is flashed. "
+                        f"Nothing was sent.")
+    if not p.is_file():
+        raise ToolError(f"{what}: no package {name} in {d} (list_packages lists them). Nothing was sent.")
+    real = p.resolve()
+    if real.parent != d or inside_build(real):
+        raise ToolError(f"{what}: {name} does not sit in X0X_FIRMWARE_DIR itself. Nothing was sent.")
+    return p
+
+
+def t_list_packages(args):
+    reject_unknown(args, [])
+    d = firmware_dir("list_packages")
+    sums = read_sums(d)
+    files = sorted(d.glob(PKG_GLOB))
+    lines = [f"{d}: {len(files)} package(s) ({PKG_GLOB}); " + (f"{SUMS} found" if sums is not None else f"NO {SUMS}")]
+    rows = []
+    for p in files:
+        if p.is_symlink():
+            rows.append(((0,), p.name, f"{p.name}: a link; fm1_flash refuses it"))
+            continue
+        i = pkg_info(p, sums)
+        if i["why"]:
+            rows.append(((0,), p.name, f"{p.name}: not flashable: {i['why']}; {SUM_WORDS[i['sum']]}"))
+            continue
+        fmt = i["fmt"]
+        fmt_words = f"data format {fmt} ({x0x_backup.releases(fmt)})"
+        row = (f"{p.name}: X0X {x0x_backup.vtext(i['ver'])}, FM-1 id {i['id']}, {fmt_words}; {SUM_WORDS[i['sum']]}; "
+               f"sha256 {i['sha']}")
+        rows.append((i["ver"], p.name, row + ("" if i["sum"] == "ok" else "; fm1_flash refuses it")))
+    lines += [r for _, _, r in sorted(rows, key=lambda r: (r[0], r[1]))]
+    lines.append("fm1_flash(package, confirm): confirm is the FM-1 id of the package. This asked no FM-1 and wrote nothing.")
+    return [text("\n".join(lines))]
+
+
+def finish_cmd(path):
+    """what finishes an update the loader holds: the installer on the package (no --port: the loader's port is not the
+    running firmware's name)"""
+    return shlex.join([midi_python(), str(ROOT / "tools" / "fm1_install.py"), str(path)])
+
+
+def fm1_state():
+    """the FM-1 as it answers now, in words (and never an error)"""
+    try:
+        ident, mode, port = fm1_identity("fm1_flash")
+    except ToolError as e:
+        return f"the FM-1 does not answer now ({str(e).splitlines()[0]})"
+    return f"the FM-1 now: {ident} [{mode}] on port {port}"
+
+
+PROGRESS = re.compile(r"(checking the package|writing)\b")
+
+
+def installer_words(said):
+    """the installer's lines without its screen codes and with only the last of each progress line"""
+    lines = [l.strip() for l in said.replace("\x1b[K", "").replace("\r", "\n").splitlines() if l.strip()]
+    last = {m[1]: k for k, l in enumerate(lines) if (m := PROGRESS.match(l))}
+    return [l for k, l in enumerate(lines) if not (m := PROGRESS.match(l)) or last[m[1]] == k]
+
+
+def flash_failed(rc, said, path, bk, stopped=None):
+    """The words for a flash that did not finish: where it stopped (by what the installer printed: "switching to update
+    mode" once the check is done, "restarting" once the write is), what the FM-1 is now, what to run. STOPPED: the
+    seconds after which the installer was killed."""
+    loader, restarted = "switching to update mode" in said, "restarting" in said
+    finish = (f"Finish it with the same package (it detects the update loader and only writes): "
+              f"{finish_cmd(path)}   (replug the USB cable first if the FM-1 is not found)")
+    if rc == 6 and "written, but" in said:
+        where = "written, but the FM-1 reports another identity than the package: power-cycle it, then fm1_identify."
+    elif rc == 6:
+        where = "refused by the installer (the model): nothing was written."
+    elif rc == 2:
+        where = "refused by the installer (its arguments or the package): nothing was written."
+    elif restarted:
+        where = "written, but the FM-1 did not come back: power-cycle it, then fm1_identify."
+    elif loader:
+        where = ("stopped at the update: the FM-1 stays in the Felucca update loader until the write is done "
+                 "(it answers as ota-FM-1_..., and fm1_identify says [update loader (update not finished)]). " + finish)
+    elif rc in (4, 5, -1):
+        where = ("stopped while the running firmware read the package, before the update loader started: nothing was "
+                 "written and the old firmware still runs (fm1_identify says). Run fm1_flash again.")
+    else:
+        where = f"exit {rc}: where it stopped is not known; the FM-1 now says (below) whether it is in update mode. " + finish
+    if stopped:
+        where = f"the installer ran past {stopped} s and was stopped: " + where
+    return (f"fm1_flash: NOT finished: {where}\n{fm1_state()}\n"
+            f"If the FM-1 does not start at all and shows only as the chip's own update mode (USB 4C4A:8057, a blank screen "
+            f"and the red charging light), tools/fm1_rescue.sh puts M-VAVE's stock firmware back (docs/MANUAL.md, "
+            f"Troubleshooting); run it in a terminal, it needs sudo.\n"
+            f"The project's backup from before is kept: {bk}\ninstaller output:\n" + tail("\n".join(installer_words(said)), 12))
+
+
+def flash_format_note(old, new, bk):
+    if old is None:
+        return (f"the data format of what ran before is not known (a dev build): fm1_restore of {bk} works only when the "
+                f"new firmware's data format ({new}) is the one it was saved in")
+    if old == new:
+        return (f"data format {new} stays: the project is kept; if it is not, fm1_restore x0b={bk} puts it back")
+    return (f"DATA FORMAT CHANGES, {old} -> {new}: the project in {bk} will not restore across formats (fm1_restore "
+            f"refuses it), and the new firmware does not load the old sounds and patterns (they start as the "
+            f"factory's; GLO settings and the PC map stay). The song file rebuilds the project: fm1_restore song=<file>")
+
+
+def way_back(d, sums, old, skip):
+    """the packages in D that would put the FM-1's old identity back: sha ok, ours, identity OLD"""
+    found = []
+    for p in sorted(d.glob(PKG_GLOB)):
+        if p.name == skip or p.is_symlink():
+            continue
+        i = pkg_info(p, sums)
+        if i["sum"] == "ok" and not i["why"] and i["id"] == old:
+            found.append(p.name)
+    return found
+
+
+def t_fm1_flash(args):
+    reject_unknown(args, ["package", "confirm"])
+    what = "fm1_flash"
+    name, confirm = check_str(args, "package", True), check_str(args, "confirm", True)
+    # 1. the package and the confirm: files only, nothing sent
+    d = firmware_dir(what)
+    path = pkg_path(d, name, what)
+    sums = read_sums(d)
+    info = pkg_info(path, sums)
+    if info["sum"] != "ok":
+        raise ToolError(f"{what}: {name}: {SUM_WORDS[info['sum']]} (the sha256 of the file is {info['sha']}). Nothing was "
+                        f"sent, the FM-1 was not asked.")
+    if info["why"]:
+        raise ToolError(f"{what}: {name}: {info['why']}. Nothing was sent, the FM-1 was not asked.")
+    if confirm != info["id"]:
+        raise ToolError(f"{what}: confirm {confirm!r} is not the FM-1 id of {name}: give the id list_packages shows for "
+                        f"it. Nothing was sent, the FM-1 was not asked.")
+    # 2. who is on the Mac, and whether this goes on it
+    fm1_stop()                                         # (a line or a sweep of this server holds the port)
+    ident, mode, port = fm1_identity(what)
+    if mode != "running":
+        raise ToolError(f"{what}: {ident} on {port} is in {mode}: an earlier flash was cut off. The update loader cannot "
+                        f"take a backup, so this does not flash over it. The loader writes whatever package it is given "
+                        f"and the FM-1 then runs that one: to finish the flash that was cut off, give it that package; "
+                        f"to end on this one ({name}, {info['id']}), run: {finish_cmd(path)}   Nothing was sent.")
+    old_v = x0x_backup.version_of(ident)
+    if ident.startswith(x0x_backup.STOCK):
+        raise ToolError(f"{what}: the FM-1 runs {ident}, X0X's own release: this flashes our build over our build "
+                        f"(FM-1_8XXYYZZ). Nothing was sent.")
+    if not ident.startswith(x0x_backup.X0X):
+        raise ToolError(f"{what}: the FM-1 runs {ident}, not X0X ({x0x_backup.X0X}XXYYZZ): there is no backup format for "
+                        f"it, so this does not flash it. Nothing was sent.")
+    if old_v and x0x_backup.format_of(old_v) is None:
+        raise ToolError(f"{what}: the FM-1 runs X0X {x0x_backup.vtext(old_v)}, before 1.4: its project cannot be backed up "
+                        f"first. Nothing was sent.")
+    if ident == info["id"]:
+        raise ToolError(f"{what}: the FM-1 already runs {ident}: nothing to flash. Nothing was sent.")
+    # 3. the backup, before anything is written
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    stamp, k = time.strftime("%Y%m%d-%H%M%S"), 1
+    while (BACKUPS / f"before-flash-{ident}-{stamp}.x0b").exists():
+        k += 1
+        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{k}"
+    bk = BACKUPS / f"before-flash-{ident}-{stamp}.x0b"
+    try:
+        fm1_take(bk, what, keep=False, port=port)      # (the port identified: the backup is of the FM-1 flashed)
+    except ToolError as e:
+        bk.unlink(missing_ok=True)                     # (a refusal leaves no before-flash file: none was flashed)
+        raise ToolError(f"{e}\nNothing was flashed, and no before-flash backup was kept.") from None
+    # 4. flash the bytes that were hashed
+    copy = new_outdir(what) / name
+    copy.write_bytes(info["raw"])
+    try:
+        rc, said = fm1_cli("fm1_install.py", [str(copy), "--yes", "--port", port], TIMEOUT["fm1_flash"], what, True)
+    except TimedOut as e:
+        raise ToolError(flash_failed(-1, e.out, path, bk, stopped=TIMEOUT["fm1_flash"])) from None
+    except ToolError as e:                             # (not found, no mido: nothing was sent)
+        raise ToolError(f"{e}\nThe backup from before is kept: {bk}") from None
+    if rc:
+        raise ToolError(flash_failed(rc, said, path, bk))
+    # 5. what the FM-1 says now
+    try:
+        new, new_mode, _ = fm1_identity(what)
+    except ToolError as e:
+        raise ToolError(f"{what}: the installer says it is done, but then: {e}\nThe package is {info['id']}; the "
+                        f"backup from before is {bk}") from None
+    parts = [f"flashed {name} (sha256 {info['sha']}) on {port}",
+             f"old id {ident} -> new id {new} [{new_mode}] (the package is {info['id']})"]
+    if new != info["id"] or new_mode != "running":
+        parts.append("WARNING: the FM-1 does not report the package's id as running: power-cycle it, then fm1_identify")
+    parts.append(f"the project's backup from before: {bk}")
+    parts.append(flash_format_note(x0x_backup.format_of(old_v) if old_v else None, info["fmt"], bk))
+    back = way_back(d, sums, ident, name)
+    parts.append(f"way back: fm1_flash package={back[0]} confirm={ident}" + (f" (also {', '.join(back[1:])})" if back[1:] else "")
+                 if back else f"way back: no package for {ident} in {d}: there is none that checks against {SUMS}")
+    return [text("\n".join(parts))]
 
 
 # ----------------------------------------------------------- playing on the FM-1 ---
@@ -1089,6 +1384,19 @@ TOOLS = {
                     "map and motion stay), then restores: the FM-1 asks on its screen (SEL yes, HOME no). The FM-1 "
                     "must be stopped (stop the TR-8S). The reply names both files. Claude Code asks first.",
                     obj({"song": S, "x0b": S})),
+    "list_packages": (t_list_packages,
+                      "List the release packages (vbrig-*.fwsc) in X0X_FIRMWARE_DIR: each one's version, FM-1 id, data "
+                      "format, and whether its sha256 matches the SHA256SUMS there. Reads files only: it never touches "
+                      "the FM-1 and writes nothing.", obj({})),
+    "fm1_flash": (t_fm1_flash,
+                  "Flash a release package onto the FM-1. package is a file name from list_packages (only X0X_FIRMWARE_DIR, "
+                  "never build/); its sha256 must match SHA256SUMS; confirm must equal the package's FM-1 id. Identifies "
+                  "the FM-1, backs it up to build/backups/before-flash-ID-TIME.x0b (refused when the FM-1 has changes not "
+                  "saved: stop the TR-8S), then runs tools/fm1_install.py. The reply gives the old and the new id, the "
+                  "backup, the way-back package, and says when the data format changes (the project does not restore "
+                  "across formats; the song file rebuilds it). A flash cut halfway leaves the FM-1 in the update loader: "
+                  "the reply says what to run. Claude Code asks first (permissions.ask).",
+                  obj({"package": S, "confirm": S}, ["package", "confirm"])),
     "fm1_audition": (t_fm1_audition,
                      "Play a step chart (docs/SONGS.md) on the FM-1 on this Mac as MIDI notes on a part's channel (303A 2, "
                      "303B 3, STAB 4; channel overrides): accent is velocity, a slide is overlapping notes, a tie holds the "

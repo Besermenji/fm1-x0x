@@ -104,12 +104,14 @@ Prerequisites); unset, it is `python3`.
 | `fm1_pattern` | pattern `n` (1-32): the program change, on channel 10 (`channel` overrides), that the PC map ties to it. The map is read from `x0b` (a backup: `fm1_backup`) or from a `song` (on `base`); a pattern with no PC is said, nothing sent. Warns when the backup's PC IN CH is not that channel |
 | `fm1_cc` | a knob of a part turned by CC on its channel: 303A / 303B `cutoff` 16, `resonance` 17, `envmod` 18, `decay` 19, `accent` 20, `drive` 22; the STAB's, from the manual's table (`cutoff`, `reso`, `envmod`, `fdecay`, `shape`, `attack`, `decay`, `volume`, `sustn`, `rel`, `detune`, `drive`, and FM's `mod`, `fine`, `index`, `fdbk`, `ienv`, `idecay`, `car`, `drift`). `value` 0-127, or `move` (`{from, to, seconds}`: a sweep in the background). The answer is in musical words |
 | `fm1_panic` | stops what `fm1_audition` and `fm1_cc` are playing, then sends all sound off, all notes off and a note-off for every note on each part channel (2-6; `channels` overrides) |
+| `list_packages` | each `vbrig-*.fwsc` in `$X0X_FIRMWARE_DIR`: its version, FM-1 id, data format, and whether its sha256 matches the `SHA256SUMS` there. Reads files only: never touches the FM-1 |
+| `fm1_flash` | a release package onto the FM-1 (`package`: a file name from `list_packages`; `confirm`: the package's FM-1 id). Checks the sha256, identifies the FM-1, backs it up to `build/backups/before-flash-ID-TIME.x0b`, runs `tools/fm1_install.py`. The reply gives the old and the new id, the backup and the way-back package, and says when the data format changes. Flashes nothing else than a package of `$X0X_FIRMWARE_DIR` |
 
 The simulator and song tools rebuild it first when a source is newer than it; `run_tests` always rebuilds it. A script run's and a render's files go to `build/mcp/<tool>-<time>/`; the song tools write only the file named. Only the `fm1_*` tools reach an FM-1.
 
 ### The `fm1_*` tools
 
-They run `tools/fm1_install.py --info` and `tools/x0x_backup.py` as a subprocess, so the server itself stays standard
+They run `tools/fm1_install.py` (`--info`, and the update of `fm1_flash`) and `tools/x0x_backup.py` as a subprocess, so the server itself stays standard
 library. Those need mido and python-rtmidi, which the default `python3` does not have: set `X0X_MIDI_PYTHON` (in your
 shell, or in the `env` block of your user `settings.json`) to a Python that has them, and reconnect the server (`/mcp`).
 `fm1_identify` says which Python it asked through.
@@ -119,8 +121,11 @@ Claude Code must ask before each of them. Put them under `permissions.ask` in yo
 
 ```json
 "permissions": { "ask": ["mcp__x0x__fm1_identify", "mcp__x0x__fm1_backup", "mcp__x0x__fm1_restore",
-                         "mcp__x0x__fm1_audition", "mcp__x0x__fm1_pattern", "mcp__x0x__fm1_cc", "mcp__x0x__fm1_panic"] }
+                         "mcp__x0x__fm1_audition", "mcp__x0x__fm1_pattern", "mcp__x0x__fm1_cc", "mcp__x0x__fm1_panic",
+                         "mcp__x0x__fm1_flash"] }
 ```
+
+`list_packages` only reads files and needs no entry there.
 
 The FM-1 must be on this Mac's USB (in the rig it sits on the DOREMiDi hub): without it a tool says "FM-1 not found" and
 lists the MIDI ports it saw. A restore also needs the FM-1 stopped (stop the TR-8S): it says so, and nothing changes.
@@ -128,6 +133,39 @@ lists the MIDI ports it saw. A restore also needs the FM-1 stopped (stop the TR-
 cannot tell whether the FM-1 plays: its handshake carries no play state. A restore of a song is on the FM-1's own
 project, taken just before, so what a song does not name stays. The way-back backup is kept; to go back,
 `fm1_restore` it as `x0b`. The tests use a simulated FM-1 (`tests/host/fake_fm1.py` stands in for `X0X_MIDI_PYTHON`).
+
+#### Flashing a release: `list_packages` and `fm1_flash`
+
+Set `X0X_FIRMWARE_DIR` (in the `env` block of the user settings, then `/mcp`) to the absolute path of a directory
+**outside `build/`** that holds the release packages, named `vbrig-*.fwsc`, and a `SHA256SUMS` for them (`sha256sum`'s
+lines: `<64 hex>  <file name>`). `list_packages` lists them with their version, FM-1 id (`FM-1_8XXYYZZ`), data format and
+whether the sha256 matches. Both tools refuse when the variable is unset, not absolute, or inside `build/`.
+
+`fm1_flash(package, confirm)` is only for a package of `$X0X_FIRMWARE_DIR`: `package` is a bare file name (a path, `../`,
+a link, or anything from `build/` is refused), its sha256 must be the one in `SHA256SUMS`, it must be one of ours (the
+Felucca update loader inside, identity `FM-1_8XXYYZZ`, 1.4 or later, which can be backed up; X0X's own `FM-1_9...`, dev builds and anything before 1.4 are not), and `confirm` must
+equal its FM-1 id. All of that is checked before the FM-1 is asked. The refusal does not print the right `confirm`:
+it is the id `list_packages` shows. Then it identifies the FM-1 (the same checks as the others: not found, the hub, X0X's
+own release, an update loader left behind), takes a backup to `build/backups/before-flash-ID-TIME.x0b` (refused when the
+FM-1 has changes not saved: stop the TR-8S), and runs `tools/fm1_install.py --yes --port NAME` on a copy of the bytes it
+hashed (never `--force`). The reply names the package and its sha256, the old and the new id, the backup, and the
+**way-back package**: a package in the directory, with a matching sha256, whose id is the old one (`fm1_flash` it with the old id as
+`confirm`).
+
+When the data format changes (`x0x_backup.DATA_FORMATS`), the reply says so: the backup does not restore across formats
+(`fm1_restore` refuses it), the new firmware starts with the factory sounds and patterns (GLO settings and the PC map stay),
+and the song file rebuilds the project (`fm1_restore song=`). The FM-1 keeps the old project until SAVE, and a backup of it is
+refused ("press SAVE") until then, so a flash back right after a format change waits for SAVE.
+
+**A flash that stops halfway.** Cut while the running firmware reads the package: nothing was written, run it again. Cut while the loader
+writes (a pulled cable, a sleeping Mac, the 15 minute limit): the FM-1 stays in the Felucca update loader
+(`fm1_identify` says `[update loader (update not finished)]`), and the reply prints the command that finishes it:
+`$X0X_MIDI_PYTHON tools/fm1_install.py PACKAGE` (it sees the loader and only writes; replug the USB first if it is not found).
+`fm1_flash` itself does not flash over a loader (a loader cannot take a backup); it prints that command for the package asked for, and the loader writes whatever package it is given. The backup is taken from the port that was identified, and a refused flash leaves no `before-flash` file. If the FM-1 does not start at all and shows only as the
+chip's own update mode (USB `4C4A:8057`), `tools/fm1_rescue.sh` is the way back (see Install below); it needs a terminal and sudo, so it is not a tool.
+
+The tests (`tests/host/x0x_mcp_test.py`) run all of this on the simulated FM-1, packages and `SHA256SUMS` included; nothing
+flashes a real FM-1 before a release.
 
 #### Playing on the FM-1
 
@@ -171,6 +209,8 @@ python3 tools/make_pages.py build/x0x-0.1-beta.fwsc 0.1-beta build/pages
 cd build/pages && python3 -m http.server 8000
 # open http://localhost:8000/install/
 ```
+
+The MCP tool `fm1_flash` does the same for a release package, behind a prompt (see above).
 
 Installing firmware is at your own risk. If the FM-1 no longer starts but reaches the chip's
 update mode (4C4A:8057 on USB), `tools/fm1_rescue.sh` puts stock back from a Mac (V15 or V16, whichever bootloader the FM-1 has) (docs/MANUAL.md,
