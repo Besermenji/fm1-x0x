@@ -388,6 +388,11 @@ def tests(d):
     whole = xs.show(d / "rt.x0b")
     check(canon(whole.split("\npattern 1\n  303A")[0]) == xs.song_text(rt) and "\npattern 7\n  303A  A1" in whole,
           "show of a backup: the song, then the lines it names as grids")
+    mine = xs.show(SONGS / "roundtrip.x0s")
+    check(canon(mine.split("\npattern 1\n  303A")[0]) == xs.song_text(rt) and "\npattern 7\n  303A  A1" in mine
+          and "roundtrip.x0s on the factory project" in mine and "build it on" not in mine and "newer backup" not in mine
+          and "a song does not carry" in mine, "show of a song file: its own header, not the backup's advice (#46)")
+    check("build it on rt.x0b" in whole, "show of a backup keeps that advice")
 
     def cli(*args):
         return subprocess.run([sys.executable, str(ROOT / "tools" / "x0x_song.py"), *map(str, args)],
