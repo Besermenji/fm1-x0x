@@ -3,7 +3,8 @@
 """tools/x0x_mcp.py over its stdio: the handshake, a tool list, an unknown tool, bad arguments, a scenario run
 (its screenshot comes back as a PNG), a render compared with itself and with a copy changed by one sample, the
 song tools on a copy of a made-up song, renders of made-up songs, TB-3PO lines, and listen with a stand-in for the
-player (nothing is heard)."""
+player (nothing is heard), and the fm1_* tools on a simulated FM-1 (tests/host/fake_fm1.py stands in for the
+Python with mido: nothing touches USB)."""
 import base64
 import json
 import os
@@ -94,8 +95,8 @@ try:
     tools = {t["name"]: t for t in r["result"]["tools"]}
     want = {"build_host", "build_firmware", "run_tests", "list_scenarios", "run_script", "compare_render",
             "song_build", "song_import", "song_show", "line_write", "sound_set", "fx_set", "fx_params", "render",
-            "listen", "listen_stop", "line_generate"}
-    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the seventeen tools")
+            "listen", "listen_stop", "line_generate", "fm1_identify", "fm1_backup", "fm1_restore"}
+    check(set(tools) == want and all("inputSchema" in t for t in tools.values()), "tools/list has the twenty tools")
 
     r = send("nonsense")
     check(r.get("error", {}).get("code") == -32601, "an unknown method is -32601")
@@ -378,6 +379,183 @@ try:
         p.stdin.close()                                  # the session ends
         p.wait(timeout=10)
         check(not alive(last), "the server stops the player when it exits")
+        p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+    # the FM-1 tools, on a simulated FM-1: X0X_MIDI_PYTHON is a stand-in that runs the same CLIs on tests/fake_x0x.py
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        dev = td / "dev"
+        dev.mkdir()
+        midipy = td / "midipy"
+        midipy.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT}/tests/host/fake_fm1.py" "$@"\n')
+        midipy.chmod(0o755)
+        said = lambda r: r["result"]["content"][0]["text"]
+        setdev = lambda **kw: (dev / "device.json").write_text(json.dumps(dict(
+            {"present": True, "identity": "FM-1_8010700", "playing": False, "answer": True}, **kw)))
+        calls = lambda: (dev / "calls.log").read_text().splitlines() if (dev / "calls.log").exists() else []
+        image = lambda: (dev / "image.x0b").read_bytes()
+        sg = ROOT / "tests" / "songs" / "roundtrip.x0s"
+        BK = td / "backups"                              # (the server's X0X_BACKUPS: not build/backups, where yours are)
+        base = td / "base.x0b"
+        r = call("song_build", {"song": str(sg), "out": str(base)})
+        check(not r["result"]["isError"], "the simulated FM-1's project is built")
+        flags0, objs0 = x0x_backup.parse(base.read_bytes())
+        # GLO's CC OUT set to ALL on it (the settings object's cc_out, x0x.h settings_t), its PC map: 3 -> 1, 4 -> 7
+        objs0 = [(o, bytes(d[:24]) + bytes([2]) + bytes(d[25:]) if o == 0 else d) for o, d in objs0]
+        base.write_bytes(x0x_backup.build(objs0, flags0))
+        glo = lambda b: x0x_backup.parse(b)[1][0][1]
+        check(glo(base.read_bytes())[24] == 2, "its GLO is not the factory's (CC OUT ALL)")
+        (dev / "image.x0b").write_bytes(base.read_bytes())
+        setdev()
+
+        p.stdin.close()
+        p.wait(timeout=10)
+        p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env=dict(os.environ, X0X_MIDI_PYTHON=str(midipy), X0X_FAKE_FM1=str(dev),
+                                      X0X_BACKUPS=str(BK)))
+        send("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t"}})
+        send("notifications/initialized", notify=True)
+
+        setdev(present=False)
+        r = call("fm1_identify", {})
+        check(r["result"]["isError"] and "FM-1 not found" in said(r) and "DOREMiDi hub" in said(r)
+              and "plugged into this Mac" in said(r) and "IAC Driver Bus 1" in said(r),
+              "fm1_identify with no FM-1 says so: the hub, the Mac, and the ports it saw")
+        for name, args in (("fm1_backup", {"out": str(td / "no.x0b")}), ("fm1_restore", {"x0b": str(base)})):
+            r = call(name, args)
+            check(r["result"]["isError"] and "FM-1 not found" in said(r) and not (td / "no.x0b").exists(),
+                  f"{name} with no FM-1 says so")
+        setdev()
+        r = call("fm1_identify", {})
+        check(not r["result"]["isError"] and "FM-1_8010700 [running]" in said(r) and "X0X 1.7, data format 2" in said(r)
+              and "restores on it" in said(r) and "cannot tell whether the FM-1 is playing" in said(r)
+              and image() == base.read_bytes(), "fm1_identify: the identity, the data format and a match; nothing written")
+        setdev(identity="FM-1_8010401")
+        r = call("fm1_identify", {})
+        check(not r["result"]["isError"] and "data format 1" in said(r)
+              and "restores on it" not in said(r), "fm1_identify of a 1.4.1: says its format is not this tree's")
+        setdev()
+
+        got = td / "got.x0b"
+        r = call("fm1_backup", {"out": str(got)})
+        check(not r["result"]["isError"] and got.read_bytes() == image() and "song_import" in said(r),
+              "fm1_backup writes the FM-1's project byte for byte and points to song_import")
+        n = len(calls())
+        r = call("fm1_backup", {"out": str(got)})
+        check(r["result"]["isError"] and "exists already" in said(r) and len(calls()) == n,
+              "fm1_backup does not replace a file without overwrite, and does not touch the FM-1")
+        r = call("fm1_backup", {"out": str(got), "overwrite": True})
+        check(not r["result"]["isError"], "... with overwrite it does")
+        r = call("fm1_backup", {"out": str(td / "x.txt")})
+        check(r["result"]["isError"] and ".x0b" in said(r), "fm1_backup writes .x0b only")
+        r = call("song_import", {"x0b": str(got), "out": str(td / "got.x0s")})
+        check(not r["result"]["isError"] and "pc 3 1" in (td / "got.x0s").read_text() and "sound 303A Cutoff 77" in
+              (td / "got.x0s").read_text(), "song_import gives the charts, sounds and PCs of the FM-1's backup back")
+        setdev(playing=True, unsaved=True)
+        r = call("fm1_backup", {"out": str(td / "p.x0b")})
+        check(r["result"]["isError"] and "stop the TR-8S" in said(r) and "last save failed" in said(r)
+              and (td / "p.x0b").exists() and x0x_backup.parse((td / "p.x0b").read_bytes())[0] & 1,
+              "fm1_backup with changes not saved: stop the TR-8S, or its last save failed; the file is kept")
+        setdev()
+
+        # the restore: a song that names one pattern, on the FM-1's own project
+        part = td / "part.x0s"
+        part.write_text("pattern 9\n  line 303A  C2 . . .\n")
+        (dev / "calls.log").unlink(missing_ok=True)
+        for ident, want in (("FM-1_8010401", "data format 1"), ("FM-1_800", "not a release of ours"), ("FM-1_9001008", "X0X's own release")):
+            setdev(identity=ident)
+            (dev / "calls.log").unlink(missing_ok=True)
+            r = call("fm1_restore", {"song": str(part)})
+            check(r["result"]["isError"] and want in said(r) and "Nothing was sent" in said(r) and image() == base.read_bytes()
+                  and calls() == ["fm1_install --info"], f"fm1_restore on a {ident}: refused before any backup or restore")
+        setdev(playing=True, unsaved=True)
+        (dev / "calls.log").unlink(missing_ok=True)
+        before = set(BK.glob("*.x0b"))
+        r = call("fm1_restore", {"song": str(part)})
+        check(r["result"]["isError"] and "stop the TR-8S" in said(r) and image() == base.read_bytes()
+              and not any(c.startswith("x0x_backup restore") for c in calls())
+              and set(BK.glob("*.x0b")) == before,
+              "fm1_restore with changes not saved: stop the TR-8S or SAVE, nothing sent, no half backup left")
+        check("kept" not in said(r).replace("Nothing was kept", ""), "... and it does not say a file is kept")
+        # playing, the project saved: the way-back backup is taken, the FM-1 refuses (STOP FIRST), nothing changed
+        setdev(playing=True)
+        (dev / "calls.log").unlink(missing_ok=True)
+        before = set(BK.glob("*.x0b"))
+        r = call("fm1_restore", {"song": str(part)})
+        new = sorted(set(BK.glob("*.x0b")) - before)
+        check(r["result"]["isError"] and "stop the TR-8S" in said(r) and image() == base.read_bytes()
+              and calls() == ["fm1_install --info", "x0x_backup backup", "x0x_backup restore"]
+              and [f.name[:9] for f in new] == ["way-back-"] and str(new[0]) in said(r)
+              and new[0].read_bytes() == base.read_bytes(),
+              "fm1_restore of a playing FM-1 (saved): refused by the FM-1, the way-back backup named and kept, no built file")
+        for b in new:
+            b.unlink()
+        setdev(answer=False)
+        (dev / "calls.log").unlink(missing_ok=True)
+        before = set(BK.glob("*.x0b"))
+        r = call("fm1_restore", {"song": str(part)})
+        way = sorted(set(BK.glob("*.x0b")) - before)
+        way, builtno = [f for f in way if f.name.startswith("way-back-")], [f for f in way if f.name.startswith("part-on-")]
+        check(r["result"]["isError"] and "HOME" in said(r) and "Nothing changed" in said(r) and image() == base.read_bytes()
+              and len(way) == 1 and way[0].read_bytes() == base.read_bytes() and str(way[0]) in said(r)
+              and not builtno, "fm1_restore answered HOME on the FM-1: nothing changed, the way-back backup is kept")
+        for b in way + builtno:
+            b.unlink()
+        setdev()
+        (dev / "calls.log").unlink(missing_ok=True)
+        before = set(BK.glob("*.x0b"))
+        r = call("fm1_restore", {"song": str(part)})
+        new = sorted(set(BK.glob("*.x0b")) - before)
+        wayf = [f for f in new if f.name.startswith("way-back-")]
+        built = [f for f in new if f.name.startswith("part-on-")]
+        check(not r["result"]["isError"] and len(wayf) == 1 and len(built) == 1 and str(wayf[0]) in said(r)
+              and str(built[0]) in said(r), "fm1_restore of a song: restored, the reply names both files")
+        check(calls() == ["fm1_install --info", "x0x_backup backup", "x0x_backup restore"],
+              "... identify, the way-back backup, then the restore, in that order")
+        check(wayf and wayf[0].read_bytes() == base.read_bytes(), "... the way-back backup is the FM-1's project as it was")
+        check(built and image() == built[0].read_bytes() != base.read_bytes(), "... the FM-1 holds the song built on it")
+        check(glo(image()) == glo(base.read_bytes()), "... its GLO (CC OUT ALL) is unchanged")
+        r = call("song_import", {"x0b": str(dev / "image.x0b"), "out": str(td / "after.x0s")})
+        after = (td / "after.x0s").read_text()
+        check("pc 3 1" in after and "pc 4 7" in after and "pattern 9" in after and "sound 303A Cutoff 77" in after
+              and "tempo 132.5" in after, "... its PC map, sounds and tempo stay, and the song's pattern 9 is in")
+        for b in new:
+            b.unlink()
+
+        # the x0b form restores that file whole, after the way-back backup
+        (dev / "calls.log").unlink(missing_ok=True)
+        before = set(BK.glob("way-back-*.x0b"))
+        r = call("fm1_restore", {"song": None, "x0b": str(base)})
+        new = set(BK.glob("way-back-*.x0b")) - before
+        check(not r["result"]["isError"] and image() == base.read_bytes() and len(new) == 1
+              and calls() == ["fm1_install --info", "x0x_backup backup", "x0x_backup restore"],
+              "fm1_restore x0b (song null): the file whole, after a way-back backup")
+        for b in new:
+            b.unlink()
+        for args in ({}, {"song": str(part), "x0b": str(base)}):
+            check(call("fm1_restore", args).get("error", {}).get("code") == -32602, f"fm1_restore needs exactly one of song, x0b: {sorted(args)}")
+        bad = td / "bad.x0b"
+        bad.write_bytes(base.read_bytes()[:-1])
+        (dev / "calls.log").unlink(missing_ok=True)
+        r = call("fm1_restore", {"x0b": str(bad)})
+        check(r["result"]["isError"] and calls() == [] and image() == base.read_bytes(),
+              "fm1_restore of a cut file: refused before any MIDI")
+
+        old = os.environ.get("X0X_MIDI_PYTHON")
+        os.environ["X0X_MIDI_PYTHON"] = str(td / "no-such-python")
+        try:
+            x0x_mcp.t_fm1_identify({})
+            check(False, "a Python that does not exist is the tool's failure, naming X0X_MIDI_PYTHON")
+        except x0x_mcp.ToolError as ex:
+            check("X0X_MIDI_PYTHON" in str(ex) and "cannot run" in str(ex), "a Python that does not exist is the tool's failure, naming X0X_MIDI_PYTHON")
+        finally:
+            os.environ.pop("X0X_MIDI_PYTHON") if old is None else os.environ.__setitem__("X0X_MIDI_PYTHON", old)
+
+        p.stdin.close()
+        p.wait(timeout=10)
         p = subprocess.Popen([sys.executable, str(ROOT / "tools" / "x0x_mcp.py")], cwd=ROOT, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 

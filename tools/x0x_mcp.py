@@ -24,13 +24,15 @@ import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import x0x_backup  # noqa: E402
 import x0x_song  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = ROOT / "build" / "mcp"
 HOST = ROOT / "build" / "host" / "x0x_host"
 DEFAULT_PROTOCOL = "2025-06-18"
-TIMEOUT = {"host": 300, "firmware": 1800, "tests": 1200, "script": 600}
+TIMEOUT = {"host": 300, "firmware": 1800, "tests": 1200, "script": 600, "fm1": 60, "fm1_backup": 120,
+           "fm1_restore": 240}
 
 
 def log(*a):
@@ -444,6 +446,176 @@ def t_fx_params(args):
     return song_call(lambda: x0x_song.fx_params(path, base))
 
 
+# --------------------------------------------------------------------- the FM-1 ---
+BACKUPS = Path(os.environ.get("X0X_BACKUPS") or ROOT / "build" / "backups")      # (X0X_BACKUPS: the tests' own directory)
+NO_FM1 = ("FM-1 not found. In the rig its USB sits on the DOREMiDi hub; for these sessions it has to be plugged into "
+          "this Mac (a data cable, nothing else holding the port).")
+STOP_IT = "the FM-1 is playing: stop the TR-8S (its start/stop reaches the FM-1), then call this again"
+
+
+def midi_python():
+    return os.environ.get("X0X_MIDI_PYTHON") or "python3"
+
+
+def fm1_cli(script, args, timeout, what):
+    """tools/SCRIPT run on the Python with mido -> (returncode, its output). The FM-1 not found, a missing mido and a
+    playing FM-1 are the tool's failure in words, with nothing changed."""
+    py = midi_python()
+    try:
+        rc, out = run([py, str(ROOT / "tools" / script)] + args, timeout)
+    except OSError as e:
+        raise ToolError(f"{what}: cannot run {py} (X0X_MIDI_PYTHON, default python3): {e.strerror or e}. Set it to a "
+                        f"Python with mido and python-rtmidi, in the env block of the user settings or the shell, and "
+                        f"reconnect this server (/mcp)") from None
+    if "needs mido" in out:
+        raise ToolError(f"{what}: {py} has no mido: set X0X_MIDI_PYTHON to a Python with mido and python-rtmidi "
+                        f"(pip install mido python-rtmidi), in the env block of the user settings or the shell, and "
+                        f"reconnect this server (/mcp)")
+    if rc == 3:
+        raise ToolError(f"{what}: {NO_FM1}\n" + tail(out, 6))
+    if rc == x0x_backup.EXIT["playing"]:
+        raise ToolError(f"{what}: {STOP_IT}. Nothing changed.")
+    return rc, out
+
+
+def fm1_identity(what):
+    """(identity text, mode, port) of the FM-1 on the Mac, by fm1_install.py --info (writes nothing)."""
+    rc, out = fm1_cli("fm1_install.py", ["--info"], TIMEOUT["fm1"], what)
+    m = re.search(r"^(\S+)\s+\[([^\]]*)\]\s+port: (.*)$", out, re.M)
+    if rc or not m:
+        raise ToolError(f"{what}: could not identify the FM-1 (exit {rc}):\n" + tail(out, 10))
+    return m[1], m[2], m[3].strip()
+
+
+def fm1_format_note(ident, mode, want):
+    """(ok, words): can a project in data format WANT be restored on the FM-1 that says it is IDENT."""
+    if mode != "running":
+        return False, f"it is in {mode}: finish the update first (tools/fm1_install.py)"
+    if ident.startswith(x0x_backup.STOCK):
+        return False, f"it runs {ident}, X0X's own release: its backups are another tool's"
+    v = x0x_backup.version_of(ident)
+    if v is None:
+        return False, (f"it runs {ident}, not a release of ours (FM-1_8XXYYZZ): its data format is not known, "
+                       f"install a release first")
+    have = x0x_backup.format_of(v)
+    if have is None:
+        return False, f"it runs X0X {x0x_backup.vtext(v)}, before 1.4: another backup format"
+    if have != want:
+        return False, (f"it runs X0X {x0x_backup.vtext(v)}, data format {have}; this is in data format {want} "
+                       f"(a restore of the other would give an empty project)")
+    return True, f"X0X {x0x_backup.vtext(v)}, data format {have}: a project in data format {want} restores on it"
+
+
+def t_fm1_identify(args):
+    reject_unknown(args, [])
+    ident, mode, port = fm1_identity("fm1_identify")
+    try:
+        _, note = fm1_format_note(ident, mode, x0x_song.data_format())
+    except (x0x_song.SongError, OSError) as e:
+        note = str(e)
+    return [text(f"{ident} [{mode}] on port {port}\nsongs built here: {note}\n(asked through {midi_python()}. This "
+                 f"cannot tell whether the FM-1 is playing: a backup or a restore says so)")]
+
+
+def fm1_take(out, what, keep=True):
+    """Back the FM-1 up to OUT (a Path) -> the CLI's words. A backup taken while the FM-1 had changes it had not saved
+    (it plays, or its last save failed) lacks them: that is the tool's failure, and the file is kept only with KEEP."""
+    rc, said = fm1_cli("x0x_backup.py", ["backup", str(out)], TIMEOUT["fm1_backup"], what)
+    if rc not in (0, 1):                  # (1: written, but the FM-1 holds a project its own firmware does not load)
+        raise ToolError(f"{what}: the backup failed (exit {rc}), nothing written:\n" + tail(said, 12))
+    try:
+        flags = x0x_backup.parse(out.read_bytes())[0]
+    except (OSError, x0x_backup.BackupError) as e:
+        raise ToolError(f"{what}: the file written is not a backup ({e}):\n" + tail(said, 8)) from None
+    if flags & 1:
+        if not keep:
+            out.unlink(missing_ok=True)
+        raise ToolError(f"{what}: the FM-1 has changes it has not saved, which a backup lacks: it is playing (stop the "
+                        f"TR-8S), or its last save failed (press SAVE on the FM-1 and check that it saved; MEMORY FULL "
+                        f"means the project is too big). " + (f"{out} is kept, without them." if keep else
+                                                              "Nothing was kept or sent.") + " Then call this again.")
+    if rc:
+        raise ToolError(f"{what}: {out} is written, but:\n" + tail(said, 12))
+    return said
+
+
+def t_fm1_backup(args):
+    reject_unknown(args, ["out", "overwrite"])
+    out, over = file_arg(args, "out", there=False), check_type(args, "overwrite", bool)
+    try:
+        x0x_song._check_out(out, ".x0b", bool(over))
+    except x0x_song.SongError as e:
+        raise ToolError(str(e)) from None
+    said = fm1_take(out, "fm1_backup")
+    return [text(tail(said, 8) + f"\nsong_import turns {out.name} into a song file (base: the factory project, or an "
+                                 f"earlier backup of this FM-1)")]
+
+
+def t_fm1_restore(args):
+    reject_unknown(args, ["song", "x0b"])
+    is_song = args.get("song") is not None
+    if is_song == (args.get("x0b") is not None):
+        raise ArgError("give exactly one of song, x0b")
+    src = file_arg(args, "song" if is_song else "x0b")
+    what = "fm1_restore"
+    # 1. what is to go on, checked before any MIDI
+    try:
+        if is_song:
+            sg = x0x_song.parse(src.read_text("utf-8"), src.name)
+            ensure_host()
+            want = x0x_song.data_format()
+        else:
+            objs = x0x_backup.parse(src.read_bytes())[1]
+            why = x0x_backup.unusable(objs)
+            fmts = x0x_backup.data_formats(objs)
+            if why or len(fmts) != 1:
+                raise ToolError(f"{src}: {why or 'no sounds or patterns in it'}")
+            want = fmts[0]
+    except (x0x_song.SongError, x0x_backup.BackupError, OSError, UnicodeDecodeError) as e:
+        raise ToolError(str(e)) from None
+    # 2. who is on the Mac, and whether this goes on it
+    ident, mode, port = fm1_identity(what)
+    good, note = fm1_format_note(ident, mode, want)
+    if not good:
+        raise ToolError(f"{what}: {ident} on {port}: {note}. Nothing was sent.")
+    # 3. the way back, before anything is built on it
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    k = 1
+    while (BACKUPS / f"way-back-{stamp}.x0b").exists() or (BACKUPS / f"{src.stem}-on-{stamp}.x0b").exists():
+        k += 1                                         # (two within a second: neither file is ever replaced)
+        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{k}"
+    way = BACKUPS / f"way-back-{stamp}.x0b"
+    fm1_take(way, what, keep=False)                    # (one that lacks unsaved changes is no way back: not kept)
+    parts = [f"{ident} on {port}: {note}", f"way back: {way}"]
+    # 4. the song on the FM-1's own project, so its GLO, PC map and motion stay
+    if is_song:
+        built = BACKUPS / f"{src.stem}-on-{stamp}.x0b"
+        try:
+            parts.append(x0x_song.build(sg, built, way))
+        except (x0x_song.SongError, OSError) as e:
+            raise ToolError(f"{what}: {e}\nNothing was sent; the way-back backup is {way}") from None
+    else:
+        built = src
+    # 5. restore: the FM-1 asks on its screen
+    try:
+        rc, said = fm1_cli("x0x_backup.py", ["restore", str(built), "--yes"], TIMEOUT["fm1_restore"], what)
+    except ToolError as e:                             # (playing, not found, no mido: nothing was sent)
+        if is_song:
+            built.unlink(missing_ok=True)
+        raise ToolError(f"{e}\nThe way-back backup, {way}, is kept.") from None
+    if rc == 0:
+        return [text("\n".join(parts + [f"restored: {built}", "the FM-1 loaded it again", f"to go back: fm1_restore "
+                                                                                          f"x0b={way}"]))]
+    if "answered no" in said:
+        if is_song:
+            built.unlink(missing_ok=True)
+        raise ToolError(f"{what}: not restored: the FM-1 answered no (HOME, no answer within 60 s, or it started "
+                        f"playing). Nothing changed. The way-back backup, {way}, is kept.")
+    raise ToolError(f"{what}: not restored (exit {rc}):\n" + tail(said, 12) + f"\nthe way-back backup is {way}"
+                    + (f"; {built} was built" if is_song else ""))
+
+
 # ------------------------------------------------------------------- hearing ---
 playing = None              # the player's process, while listen's WAV may still be playing
 
@@ -617,6 +789,21 @@ TOOLS = {
                   "List every FX and master param with its value, range or labels and the screen's readout: of a song "
                   "file (path, applied on base), a backup (path), or base / the factory project (no path).",
                   obj({"path": S, "base": S})),
+    "fm1_identify": (t_fm1_identify,
+                     "Ask the FM-1 on this Mac's USB who it is: its identity, mode and port, and whether songs built "
+                     "here restore on it. Writes nothing; cannot tell whether it is playing. Runs on X0X_MIDI_PYTHON. "
+                     "Claude Code asks first (permissions.ask).", obj({})),
+    "fm1_backup": (t_fm1_backup,
+                   "Back the FM-1 up to a file (.x0b, as tools/x0x_backup.py): its whole project. song_import turns it "
+                   "into a song file. An existing out is refused without overwrite. If the FM-1 plays with changes not "
+                   "saved, they are not in it and this says to stop the TR-8S. Claude Code asks first.",
+                   obj({"out": S, "overwrite": B}, ["out"])),
+    "fm1_restore": (t_fm1_restore,
+                    "Put a song (or a backup, x0b) on the FM-1. It identifies the FM-1 and checks the data format, "
+                    "backs it up to build/backups/way-back-TIME.x0b, builds the song on that backup (so GLO, the PC "
+                    "map and motion stay), then restores: the FM-1 asks on its screen (SEL yes, HOME no). The FM-1 "
+                    "must be stopped (stop the TR-8S). The reply names both files. Claude Code asks first.",
+                    obj({"song": S, "x0b": S})),
     "render": (t_render,
                "Render a song file (song, applied on base) or a backup (x0b) to a WAV. Give patterns (each played bars "
                "bars, default 4) or rows of the song ('all', '3', '2-5'). parts keeps only those heard; click adds a "
